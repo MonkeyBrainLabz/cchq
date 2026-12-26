@@ -223,7 +223,7 @@ class CommandCenterSecurityTests(unittest.TestCase):
         self.assertEqual(st, 401)
         # Correct link: redirect + HttpOnly SameSite=Strict cookie, secret never in body
         st, raw, hdrs = self._req_full("GET", f"/?t={self.token}")
-        self.assertEqual(st, 302)
+        self.assertEqual(st, 200)          # a page, not a 302: see _login_redirect
         self.assertNotIn(self.token, raw)
         cookie = [v for k, v in hdrs if k.lower() == "set-cookie"][0]
         self.assertIn("HttpOnly", cookie)
@@ -650,6 +650,48 @@ class TerminalTests(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertNotIn(tok, cc.TERM_UNLOCKED)
         self.assertNotIn(tok, cc.TERM_BORN)
+
+
+class HttpsNameTests(unittest.TestCase):
+    """The phone app reaches phone mode through `tailscale serve`, under this PC's own ts.net name."""
+
+    def setUp(self) -> None:
+        self.srv = cc.CommandCenterServer(("127.0.0.1", 0), cc.CommandCenterHandler, allow_tailscale=True, auth_token="t")
+        self.srv.https_host = "cchq.tail0000.ts.net"
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def tearDown(self) -> None:
+        self.srv.shutdown(); self.srv.server_close()
+
+    def _get(self, host: str, path: str = "/manifest.webmanifest", auth: bool = True):
+        c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port, timeout=10)
+        c.request("GET", path, headers={"Host": host, **({"X-MBL-Token": "t"} if auth else {})})
+        r = c.getresponse(); r.read(); c.close()
+        return r.status
+
+    def test_own_name_is_served_and_still_needs_login(self) -> None:
+        self.assertEqual(self._get("cchq.tail0000.ts.net"), 200)
+        self.assertEqual(self._get("cchq.tail0000.ts.net", auth=False), 401)
+
+    def test_app_launch_steps_in_once_and_then_still_needs_the_cookie(self) -> None:
+        for site, status, moves in (("cross-site", 200, True), ("same-origin", 401, False)):
+            c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port, timeout=10)
+            c.request("GET", "/", headers={"Host": "cchq.tail0000.ts.net", "Sec-Fetch-Site": site})
+            r = c.getresponse(); body = r.read(); c.close()
+            self.assertEqual((r.status, b"http-equiv" in body, r.getheader("Set-Cookie")), (status, moves, None), site)
+
+    def test_other_names_and_ports_are_refused(self) -> None:
+        self.assertEqual(self._get("evil.tail0000.ts.net"), 403)
+        self.assertEqual(self._get("cchq.tail0000.ts.net:81"), 403)
+
+    def test_post_origin_must_be_https_on_that_name(self) -> None:
+        for origin, ok in (("https://cchq.tail0000.ts.net", True), ("http://cchq.tail0000.ts.net", False),
+                           ("https://evil.tail0000.ts.net", False)):
+            c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port, timeout=10)
+            c.request("POST", "/api/nothing", "{}", {"Host": "cchq.tail0000.ts.net", "Origin": origin,
+                                                    "Content-Type": "application/json", "X-MBL-Token": "t"})
+            r = c.getresponse(); r.read(); c.close()
+            self.assertEqual(r.status != 403, ok, origin)
 
 
 class FakeCore(BaseHTTPRequestHandler):

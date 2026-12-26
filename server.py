@@ -1540,7 +1540,21 @@ def core_watchdog(interval: float = 15.0) -> threading.Thread:
     return t
 
 
+def tailscale_https_name() -> str:
+    """This PC's own *.ts.net name, the one `tailscale serve` puts HTTPS on. Empty if unknown."""
+    exe = shutil.which("tailscale") or r"C:\Program Files\Tailscale\tailscale.exe"
+    try:
+        out = subprocess.run([exe, "status", "--json"], capture_output=True, timeout=10,
+                             creationflags=0x08000000 if os.name == "nt" else 0).stdout
+        name = str(json.loads(out.decode("utf-8", "replace"))["Self"]["DNSName"]).rstrip(".").lower()
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return ""
+    return name if name.endswith(".ts.net") else ""
+
+
 class CommandCenterServer(ThreadingHTTPServer):
+    https_host = ""     # phone mode only: our own ts.net name, served over HTTPS by tailscale
+
     def __init__(self, server_address, RequestHandlerClass, *, allow_tailscale: bool = False, auth_token: str = SESSION_TOKEN,
                  terminal_enabled: bool = True):
         self.allow_tailscale = allow_tailscale
@@ -1574,6 +1588,8 @@ class CommandCenterHandler(BaseHTTPRequestHandler):
         if hostname in LOOPBACK_HOSTS:
             return True
         if getattr(self.server, "allow_tailscale", False):
+            if hostname == getattr(self.server, "https_host", "") != "":
+                return True
             try:
                 ip = ipaddress.ip_address(hostname)
                 return ip in TAILSCALE_NET
@@ -1587,6 +1603,9 @@ class CommandCenterHandler(BaseHTTPRequestHandler):
         if not self._is_allowed_hostname(hostname):
             self._send_json({"ok": False, "error": "Invalid Host header"}, HTTPStatus.FORBIDDEN)
             return False
+        if hostname == getattr(self.server, "https_host", "") != "":
+            expected_port = 443
+            port = 443 if port is None else port
         if expected_port is not None and (port if port is not None else 80) != expected_port:
             self._send_json({"ok": False, "error": "Invalid Host port"}, HTTPStatus.FORBIDDEN)
             return False
@@ -1622,12 +1641,21 @@ class CommandCenterHandler(BaseHTTPRequestHandler):
         c[COOKIE_NAME]["httponly"] = True
         c[COOKIE_NAME]["samesite"] = "Strict"
         c[COOKIE_NAME]["max-age"] = 60 * 60 * 24 * 365
-        self.send_response(HTTPStatus.FOUND)
-        self.send_header("Location", "/")
-        self.send_header("Set-Cookie", c[COOKIE_NAME].OutputString())
+        self._step_into_app(c[COOKIE_NAME].OutputString())
+
+    def _step_into_app(self, set_cookie: str = "") -> None:
+        """A 200 page that moves on by itself, not a 302: a link or app icon opened from outside counts as
+        cross-site, and the browser then withholds the Strict cookie even from a redirected request."""
+        raw = b'<!doctype html><meta http-equiv="refresh" content="0;url=/"><a href="/">Open CCHQ</a>'
+        self.send_response(HTTPStatus.OK)
+        if set_cookie:
+            self.send_header("Set-Cookie", set_cookie)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", "0")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.end_headers()
+        self.wfile.write(raw)
 
     def _check_post_guards(self, core: bool = False) -> bool:
         # 1. Strict Content-Type: application/json (blocks simple CORS form/text POSTs)
@@ -1651,6 +1679,8 @@ class CommandCenterHandler(BaseHTTPRequestHandler):
             o_host = ou.hostname.lower() if ou.hostname else None
             eff_port = o_port if o_port is not None else (443 if ou.scheme == "https" else 80)
             expected_port = getattr(self.server, "server_port", None)
+            if o_host == getattr(self.server, "https_host", "") != "":
+                expected_port = 443 if ou.scheme == "https" else -1
             if ou.scheme not in ("http", "https") or not self._is_allowed_hostname(o_host) or eff_port != expected_port:
                 self._send_json({"ok": False, "error": "Forbidden Origin"}, HTTPStatus.FORBIDDEN)
                 return False
@@ -1831,6 +1861,10 @@ class CommandCenterHandler(BaseHTTPRequestHandler):
                 if link_tok and self._token_ok(link_tok):
                     return self._login_redirect()
                 if not self._authed():
+                    # Launching the installed app counts as cross-site, so the Strict cookie is held back.
+                    # Ask once more from our own page; that request is same-origin and carries it.
+                    if path == "/" and self.headers.get("Sec-Fetch-Site") == "cross-site":
+                        return self._step_into_app()
                     raw = b"Unauthorized. Open the private login link printed by the Command Center server.\n"
                     self.send_response(HTTPStatus.UNAUTHORIZED)
                     self.send_header("Content-Type", "text/plain; charset=utf-8")
@@ -1949,6 +1983,8 @@ class CommandCenterHandler(BaseHTTPRequestHandler):
                 return
 
             ctype, _ = mimetypes.guess_type(str(target))
+            if target.suffix == ".webmanifest":
+                ctype = "application/manifest+json"
             data = target.read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", ctype or "application/octet-stream")
@@ -2082,6 +2118,18 @@ def main() -> None:
 
     server = CommandCenterServer((args.host, args.port), CommandCenterHandler, allow_tailscale=allow_ts, auth_token=token,
                                  terminal_enabled=not args.no_terminal)
+    if allow_ts:
+        server.https_host = tailscale_https_name()
+        if server.https_host:
+            # `tailscale serve` can only forward to loopback: a second door with the same phone-mode rules.
+            try:
+                door = CommandCenterServer(("127.0.0.1", args.port + 1), CommandCenterHandler, allow_tailscale=True,
+                                           auth_token=token, terminal_enabled=not args.no_terminal)
+                door.https_host = server.https_host
+                threading.Thread(target=door.serve_forever, daemon=True).start()
+                print(f"Phone app (after `tailscale serve --bg http://127.0.0.1:{args.port + 1}`): https://{door.https_host}/", flush=True)
+            except OSError as exc:
+                print(f"HTTPS door on port {args.port + 1} not available: {exc}", flush=True)
     print(f"Monkey Brain Labz Command Center running at http://{args.host}:{args.port}", flush=True)
     if not args.no_core:
         core_watchdog()

@@ -34,7 +34,15 @@ The dashboard runs on plain Python. Chat, and adding any agent (Claude Code, Ant
 3. Open that link once on the phone. The server swaps it for an HttpOnly, SameSite=Strict session cookie and redirects to `/`. The secret is never embedded in any page.
 4. The token is stored outside the repo at `%LOCALAPPDATA%\MBLCommandCenter\token.txt` so the phone stays logged in across restarts. Delete that file to revoke every device.
 
-In this mode every request (HTML, JS, API) needs the session; Host must be a loopback or Tailscale (`100.64.0.0/10`) IP literal.
+In this mode every request (HTML, JS, API) needs the session; Host must be a loopback or Tailscale (`100.64.0.0/10`) IP literal, or this PC's own `*.ts.net` name.
+
+### Full-screen app icon on the phone (optional)
+
+An installable app needs HTTPS, which Tailscale can provide:
+
+1. **Check your PC's Tailscale name first.** Turning on HTTPS records `<pc-name>.<tailnet>.ts.net` in public certificate logs, permanently. Rename the PC if the name says more than you want: `tailscale set --hostname=cchq`.
+2. Restart phone mode, then run `tailscale serve --bg http://127.0.0.1:8766` (the first time, it gives you a link to enable Serve). Do not use `tailscale funnel`, which is public.
+3. Open `https://<pc-name>.<tailnet>.ts.net/?t=<token>` on the phone once, then use the browser menu: **Add to Home screen** → **Install**.
 
 ## Security Defaults
 - Strictly binds to `127.0.0.1` by default + validates `Host` header (IP literals only, never `100.*` names).
