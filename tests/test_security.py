@@ -1171,5 +1171,24 @@ class BundledSkillTests(unittest.TestCase):
             self.assertFalse(cc.add_skill(bad)[1]["ok"], bad)
 
 
+class ChatSetupTests(unittest.TestCase):
+    def test_half_installed_venv_does_not_count(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(cc, "ROOT", Path(d)), mock.patch.object(Path, "home", lambda: Path(d)):
+            venv = Path(d) / "core" / ".venv"
+            (venv / "Scripts").mkdir(parents=True)
+            (venv / "Scripts" / "python.exe").write_text("", encoding="utf-8")
+            self.assertIsNone(cc.core_python({}))
+            for pkg in cc.CORE_PACKAGES:
+                (venv / "Lib" / "site-packages" / pkg).mkdir(parents=True)
+            self.assertEqual(cc.core_python({}), venv / "Scripts" / "python.exe")
+
+    def test_local_config_sets_the_engine_port(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(cc, "ROOT", Path(d)):
+            (Path(d) / "core").mkdir()
+            (Path(d) / "core" / "cchq.json").write_text('{"port": 8795}', encoding="utf-8")
+            (Path(d) / "core" / "cchq.local.json").write_text('{"port": 9001}', encoding="utf-8")
+            self.assertEqual(cc._core_port(), 9001)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -220,14 +220,27 @@ async function syncLiveCore(forceReload = false) {
       notifyCoreVisibility(true);
     }
   } else {
-    if (st.starting && coreWaits < 30) {      // the app just opened: keep looking until it's up
+    const needsSetup = st.installed === false;
+    $("#coreOfflineText").textContent = st.setupRunning
+      ? "Setting up chat: downloading packages. This takes a few minutes."
+      : needsSetup
+        ? (st.setupError || "Chat needs a one-time setup: it installs a few Python packages into core/.venv. The chat agent runs with permission checks off, so an agent you add can change files without asking.")
+        : "Click below to boot the Live Core: chat with your agents, voice line and add-ons.";
+    const big = $("#bootCoreBigBtn");
+    big.textContent = st.setupRunning ? "Setting up..." : needsSetup ? "Set up chat" : "Boot Live Core Now";
+    big.disabled = !!st.setupRunning;
+    big.onclick = needsSetup ? setupLiveCore : bootLiveCore;
+    if (st.setupRunning) {
+      clearTimeout(coreTimer);
+      coreTimer = setTimeout(() => syncLiveCore(), 3000);
+    } else if (st.starting && !needsSetup && coreWaits < 30) {      // the app just opened: keep looking until it's up
       coreWaits += 1;
       clearTimeout(coreTimer);
       coreTimer = setTimeout(() => syncLiveCore(), 1500);
     }
     pill.textContent = "Live Core Offline";
     pill.className = "pill pill-warn";
-    bootBtn.classList.remove("hidden");
+    bootBtn.classList.toggle("hidden", needsSetup || !!st.setupRunning);
     offlineBox.classList.remove("hidden");
     frame.classList.add("hidden");
   }
@@ -241,6 +254,12 @@ async function stopLiveCore() {
     $("#cchqFrame").src = "about:blank";
     CCHQ_LOADED = false;
   }
+  await syncLiveCore();
+}
+
+async function setupLiveCore() {
+  const res = await apiPost("/api/cchq/setup", {});
+  if (!res.ok) showToast(res.error || "Couldn't start the setup.");
   await syncLiveCore();
 }
 

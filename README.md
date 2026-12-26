@@ -21,8 +21,10 @@ python server.py
 ```
 Open **http://127.0.0.1:8765** in any browser. The desktop app (`desktop.py`) uses the one named in `config.json` `"browser"`: `chrome`, `edge`, `brave`, `ego`, a path to another Chromium browser, or empty for your default.
 
+### Set up chat (needed to add agents)
+The dashboard runs on plain Python. Chat, and adding any agent (Claude Code, Antigravity or an API key), needs a few packages: open **Agents & Live Core** and press **Set up chat**. It takes a few minutes, needs internet and Python 3.10+. By hand: `python -m venv core/.venv`, then `core/.venv/Scripts/pip install -r core/requirements.txt`. **The chat agent runs with permission checks off**, so it can change anything on your computer without asking. No agent is added until you add one.
+
 ### Optional extras
-- **Chat (Claude Code) and Antigravity:** `python -m venv core/.venv`, then `core/.venv/Scripts/pip install -r core/requirements.txt`. **The chat agent runs with permission checks off**, so it can change anything on your computer without asking. It stays off until you use it.
 - **Voice:** install [backtalk](https://github.com/jaredrhod/backtalk) (a separate AGPL project) and set `backtalk_dir` in `core/cchq.local.json`.
 - **YouTube Music panel:** see [core/README.md](core/README.md).
 

@@ -1025,6 +1025,74 @@ def cchq_status() -> dict:
     return {"online": online, "url": CORE_PREFIX + "/"}
 
 
+CORE_SETUP = {"running": False, "error": ""}
+CORE_SETUP_LOCK = threading.Lock()
+CORE_PACKAGES = ("starlette", "uvicorn", "sse_starlette", "claude_agent_sdk")
+
+
+def core_python(cfg: dict):
+    """The Python that runs the chat engine, or None when chat isn't set up yet."""
+    paths = cfg.get("paths", {})
+    if paths.get("cchqPython"):
+        py = Path(paths["cchqPython"])
+        return py if py.exists() else None
+    venv = ROOT / "core" / ".venv"
+    local = venv / "Scripts" / "python.exe"
+    if local.exists() and all((venv / "Lib" / "site-packages" / p).is_dir() for p in CORE_PACKAGES):
+        return local
+    agent = Path.home() / "my-agent" / "backtalk" / ".venv" / "Scripts" / "python.exe"
+    return agent if agent.exists() else None
+
+
+def find_python():
+    """A real Python 3 to build the chat environment with (the packaged exe is not one)."""
+    candidates = [] if getattr(sys, "frozen", False) else [[sys.executable]]
+    candidates += [[p] for p in (shutil.which("py"), shutil.which("python")) if p]
+    for cmd in candidates:
+        try:
+            done = subprocess.run(cmd + ["-c", "import sys, venv; sys.exit(sys.version_info < (3, 10))"], timeout=20,
+                                  capture_output=True, env=_clean_child_env(), creationflags=0x08000000 if os.name == "nt" else 0)
+            if done.returncode == 0:
+                return cmd
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return None
+
+
+def _install_chat() -> None:
+    venv = ROOT / "core" / ".venv"
+    log = ROOT / "core" / "logs" / "setup.log"
+    try:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        python = find_python()
+        if not python:
+            raise RuntimeError("Python 3.10 or newer wasn't found. Install it from python.org, then try again.")
+        steps = [python + ["-m", "venv", str(venv)],
+                 [str(venv / "Scripts" / "python.exe"), "-m", "pip", "install", "-r", str(ROOT / "core" / "requirements.txt")]]
+        with log.open("w", encoding="utf-8") as out:
+            for step in steps:
+                if subprocess.run(step, stdout=out, stderr=subprocess.STDOUT, timeout=900, env=_clean_child_env(),
+                                  creationflags=0x08000000 if os.name == "nt" else 0).returncode:
+                    raise RuntimeError(f"Install failed. Details are in {log}")
+    except Exception as exc:
+        CORE_SETUP["error"] = str(exc)
+    finally:
+        CORE_SETUP["running"] = False
+    if not CORE_SETUP["error"]:
+        start_cchq(load_config())
+
+
+def setup_cchq() -> dict:
+    """The "Set up chat" button: create core/.venv, install the engine's packages, start it."""
+    if os.name != "nt":
+        return {"ok": False, "error": "Set up chat by hand on this system (see README.md)."}
+    with CORE_SETUP_LOCK:
+        if not CORE_SETUP["running"]:
+            CORE_SETUP.update(running=True, error="")
+            threading.Thread(target=_install_chat, daemon=True, name="core-setup").start()
+    return {"ok": True}
+
+
 def _clean_child_env() -> dict:
     """Environment for spawned processes, minus PyInstaller bootstrap vars.
 
@@ -1073,16 +1141,10 @@ def start_cchq(cfg: dict) -> dict:
     st = cchq_status()
     if st["online"]:
         return {"ok": True, "alreadyRunning": True, **st}
-    paths = cfg.get("paths", {})
-    default_agent = Path.home() / "my-agent"
-    py = Path(paths.get("cchqPython") or (default_agent / "backtalk" / ".venv" / "Scripts" / "python.exe"))
-    bundled = ROOT / "core" / "server.py"     # the engine now lives inside this repo
-    local_py = ROOT / "core" / ".venv" / "Scripts" / "python.exe"
-    if not paths.get("cchqPython") and local_py.exists():
-        py = local_py
-    srv = Path(paths.get("cchqServer") or bundled)
-    if not py.exists() or not srv.exists():
-        return {"ok": False, "error": "Chat engine not set up (see core/README.md)."}
+    srv = Path(cfg.get("paths", {}).get("cchqServer") or ROOT / "core" / "server.py")
+    py = None if CORE_SETUP["running"] else core_python(cfg)
+    if not py or not srv.exists():
+        return {"ok": False, "error": "Chat isn't set up yet: press Set up chat."}
     subprocess.Popen(
         [str(py), str(srv)],
         cwd=str(srv.parent),
@@ -1100,10 +1162,13 @@ def start_cchq(cfg: dict) -> dict:
 
 # ───────────────────── CCHQ engine config (/core reverse proxy) ─────────────────────
 def _core_port() -> int:
-    try:
-        return int(json.loads((ROOT / "core" / "cchq.json").read_text(encoding="utf-8-sig")).get("port", 8795))
-    except (OSError, ValueError, TypeError):
-        return 8795
+    port = 8795
+    for name in ("cchq.json", "cchq.local.json"):     # same order as the engine: your .local file wins
+        try:
+            port = int(json.loads((ROOT / "core" / name).read_text(encoding="utf-8-sig")).get("port", port))
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+    return port
 
 
 JOS_HOST = "127.0.0.1"
@@ -1483,6 +1548,10 @@ class CommandCenterServer(ThreadingHTTPServer):
         self.auth_token = auth_token
         super().__init__(server_address, RequestHandlerClass)
 
+    def handle_error(self, request, client_address) -> None:
+        if not isinstance(sys.exc_info()[1], ConnectionError):   # a browser closing early is not worth a traceback
+            super().handle_error(request, client_address)
+
 
 class CommandCenterHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args) -> None:
@@ -1829,7 +1898,9 @@ class CommandCenterHandler(BaseHTTPRequestHandler):
                 return self._send_json(get_cleanup_scan_payload())
             if path == "/api/cchq/status":
                 st = cchq_status()      # "starting": down, but the watchdog is going to bring it up
-                return self._send_json({**st, "starting": not st["online"] and not _core_stopped_flag().exists()})
+                installed = st["online"] or (not CORE_SETUP["running"] and core_python(load_config()) is not None)
+                return self._send_json({**st, "starting": not st["online"] and not _core_stopped_flag().exists(),
+                                        "installed": installed, "setupRunning": CORE_SETUP["running"], "setupError": CORE_SETUP["error"]})
             if path == CORE_PREFIX:
                 self.send_response(HTTPStatus.FOUND)
                 self.send_header("Location", CORE_PREFIX + "/")
@@ -1963,6 +2034,10 @@ class CommandCenterHandler(BaseHTTPRequestHandler):
             if path.startswith("/api/mod/"):
                 st, obj = call_module("POST", path, body, load_config())
                 return self._send_json(obj, st)
+            if path == "/api/cchq/setup":
+                if getattr(self.server, "allow_tailscale", False):
+                    return self._send_json({"ok": False, "error": "Set up chat on the PC itself"}, HTTPStatus.FORBIDDEN)
+                return self._send_json(setup_cchq())
             if path == "/api/cchq/start":
                 if getattr(self.server, "allow_tailscale", False) and not self._term_require_unlocked():
                     return

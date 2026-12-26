@@ -1630,7 +1630,18 @@ async def vitals_loop():
             hub.snapshot("vitals", await asyncio.to_thread(compute_vitals))
         except Exception as e:
             log(f"[vitals] {e!r}")
-        await asyncio.sleep(30)
+        seen = skills_stamp()
+        for _ in range(10):                      # every 30 s, or right away when a skill is added or removed
+            await asyncio.sleep(3)
+            if skills_stamp() != seen:
+                break
+
+
+def skills_stamp() -> float:
+    try:
+        return (AGENT / ".claude" / "skills").stat().st_mtime
+    except OSError:
+        return 0.0
 
 
 async def sys_loop():
