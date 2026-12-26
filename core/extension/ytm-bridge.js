@@ -3,9 +3,9 @@
    In a normal top-level YT Music tab it does nothing. */
 (function () {
   if (window.top === window) return;                                  // not framed: stay out of the way
-  const PARENTS = ['http://127.0.0.1:8765', 'http://localhost:8765', 'http://127.0.0.1:8795', 'http://localhost:8795']; // 8765 = command center (/core/), 8795 = engine direct
+  const LOCAL = /^http:\/\/(127\.0\.0\.1|localhost):\d+$/;            // the dashboard, on whatever port it was started
   const anc = (location.ancestorOrigins && location.ancestorOrigins[0]) || '';
-  if (!PARENTS.includes(anc)) return;                                  // framed by something else: do nothing
+  if (!LOCAL.test(anc)) return;                                      // framed by something else: do nothing
 
   const player = () => document.getElementById('movie_player');
   const video = () => document.querySelector('video');
@@ -37,7 +37,7 @@
   };
 
   window.addEventListener('message', (ev) => {
-    if (ev.source !== window.parent || !PARENTS.includes(ev.origin)) return;
+    if (ev.source !== window.parent || ev.origin !== anc) return;
     const m = ev.data;
     if (!m || m.jos !== 'ytm' || !Object.prototype.hasOwnProperty.call(CMDS, m.cmd)) return;
     try { CMDS[m.cmd](m); } catch (e) { console.warn('[cchq bridge]', e); }

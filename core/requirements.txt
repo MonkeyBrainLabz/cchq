@@ -2,3 +2,4 @@ starlette
 uvicorn
 sse-starlette
 claude-agent-sdk
+ytmusicapi

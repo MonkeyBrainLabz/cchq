@@ -37,7 +37,9 @@
   </header>
 
   <aside class="left">
-    <div class="sec"><h2>System vitals</h2><em>vault data</em><hr></div>
+    <details class="fold" data-fold="vault" open>
+    <summary class="sec"><h2>System vitals</h2><em>vault data</em><hr></summary>
+    <div class="fold-body">
 
     <div class="card" id="statCard" hidden>
       <div class="lab"><i class="dot o"></i><span id="statName">Stat</span><span class="r" id="statSub"></span></div>
@@ -66,6 +68,9 @@
 
     <div class="sec"><h2>Directives</h2><em id="dirSub">top.3</em><hr></div>
     <ol class="directives" id="directives"><li class="muted">Loading…</li></ol>
+    </div>
+    </details>
+
   </aside>
 
   <main>
@@ -97,14 +102,20 @@
   </main>
 
   <aside class="right">
-    <div class="sec"><h2>Skills</h2><em>quick access</em><hr></div>
+    <details class="fold" data-fold="skills" open>
+    <summary class="sec"><h2>Skills</h2><em>quick access</em><hr></summary>
+    <div class="fold-body">
     <div class="skills" id="skills"></div>
     <button class="browse" id="browseBtn"><span>Browse all skills</span><b id="skillCount">—</b></button>
     <div class="skill-list" id="skillList" hidden></div>
-
-    <div class="sec voice-sec"><h2>Voice</h2><em id="voiceHint">start live call</em><hr>
-      <button class="callbtn" id="callBtn" title="Start or end the voice line"><i></i><i></i><i></i></button>
     </div>
+    </details>
+
+    <details class="fold" data-fold="voice" open>
+    <summary class="sec voice-sec"><h2>Voice</h2><em id="voiceHint">start live call</em><hr>
+      <button class="callbtn" id="callBtn" title="Start or end the voice line"><i></i><i></i><i></i></button>
+    </summary>
+    <div class="fold-body">
     <div class="voice-card" id="voiceCard">
       <div class="vrow"><span class="lab">Status</span><b id="vStatus">off</b></div>
       <div class="vrow"><span class="lab">Talk</span><b id="vTalk">—</b></div>
@@ -117,9 +128,14 @@
       <canvas id="wave" width="300" height="56"></canvas>
       <div class="vnote" id="vNote">Starts the same voice line as "Talk to your agent": hold the key and speak, or type to it with the Voice line switch.</div>
     </div>
-
-    <div class="sec"><h2>Add-ons</h2><em id="addonSub">loading</em><hr></div>
+    </div>
+    </details>
+    <details class="fold" data-fold="addons" open>
+    <summary class="sec"><h2>Add-ons</h2><em id="addonSub">loading</em><hr></summary>
+    <div class="fold-body">
     <div id="addons"></div>
+    </div>
+    </details>
 
     <div class="sec"><h2>Activity</h2><em>tools</em><hr></div>
     <ul class="ticker" id="ticker"><li class="muted">No tool calls yet</li></ul>

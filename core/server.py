@@ -415,6 +415,7 @@ class VoiceLine:
         if not ours:
             self.ready = self.ready and mode == "external"
         return {"mode": mode, "ready": self.ready, "pid": self.proc.pid if ours else None,
+                "stopping": ours and getattr(self, "stopping", None) is self.proc,
                 "engine": self.engine,
                 "ptt": str(BT_CFG.get("ptt_key", "home")), "mic": str(BT_CFG.get("mic_mode", "ptt"))}
 
@@ -425,7 +426,7 @@ class VoiceLine:
             self.engine = engine
         py = BT / ".venv" / "Scripts" / "python.exe"
         if not py.exists():
-            return f"backtalk venv missing at {py}"
+            return "Voice needs backtalk (github.com/jaredrhod/backtalk). Install it, then set backtalk_dir in core/cchq.local.json."
         cmd = [str(py), "-m", "backtalk.main"]
         if self.engine == "antigravity":
             cmd += ["--engine", "antigravity"]
@@ -461,6 +462,7 @@ class VoiceLine:
     def stop(self) -> str:
         if not self.running_ours():
             return "not running from here"
+        self.stopping = self.proc
         self.say(f"goodbye {VOICE_NAME.lower()}")
 
         def reaper(p):
@@ -836,6 +838,7 @@ class Chat:
                 e["imgs"] = thumbs
             hub.entry(e)
         aid, started = hub.new_id("c"), False
+        spoke = False
         tools: dict[str, str] = {}             # tool_use_id -> feed entry id
         if images:
             content = [{"type": "image", "source": {"type": "base64", "media_type": m, "data": d}} for m, d in images]
@@ -857,7 +860,7 @@ class Chat:
                     if d.get("type") == "text_delta" and d.get("text"):
                         if not started:
                             hub.entry({"id": aid, "ch": "chat", "who": "agent", "text": "", "ts": time.time()})
-                            started = True
+                            started = spoke = True
                         hub.delta(aid, d["text"])
             elif t == "AssistantMessage":
                 for b in msg.content:
@@ -875,6 +878,9 @@ class Chat:
                     if type(b).__name__ == "ToolResultBlock" and b.tool_use_id in tools:
                         hub.patch(tools[b.tool_use_id], {"state": "err" if b.is_error else "ok", "out": result_text(b.content)})
             elif t == "ResultMessage":
+                why = claude_error(msg, spoke)
+                if why:                                # errors such as "Not logged in" never stream, so say them here
+                    hub.entry({"id": hub.new_id("c"), "ch": "chat", "who": "agent", "text": why, "ts": time.time()})
                 self.dirty = False
                 self.turns += 1
                 break
@@ -913,6 +919,20 @@ class Chat:
                 self._usage_logged = True
                 log(f"[usage] get_usage failed: {e!r}"[:300])
             return {}
+
+
+AGY_MISSING = "The Antigravity CLI (agy) isn't installed on this PC. Install it, sign in, then add it again."
+
+
+def claude_error(result, spoke: bool) -> str:
+    """What to tell the user when a Claude turn failed without streaming a word about it."""
+    if spoke or not getattr(result, "is_error", False):
+        return ""
+    why = str(getattr(result, "result", "") or "; ".join(getattr(result, "errors", None) or []) or "Claude returned an error.")
+    if "/login" in why or "not logged in" in why.lower():
+        install = "" if shutil.which("claude") else "Install Claude Code first (claude.com/claude-code). "
+        why += f"\nTo sign in: {install}Open a terminal on this PC, run `claude`, type /login, then press New here."
+    return why
 
 
 class AgyChat:
@@ -1023,6 +1043,8 @@ class AgyChat:
         aid, started = hub.new_id("c"), False
         steps: dict[int, str] = {}
         flags = 0x08000000  # CREATE_NO_WINDOW
+        if not shutil.which("agy"):
+            raise RuntimeError(AGY_MISSING)
         self.proc = await asyncio.create_subprocess_exec(
             *cmd,
             cwd=str(AGENT),
@@ -1060,7 +1082,7 @@ class AgyChat:
                                 hub.entry({"id": aid, "ch": "chat", "who": "agent", "engine": "antigravity", "text": "", "ts": time.time()})
                                 started = True
                             hub.delta(aid, delta)
-                    elif st not in ("user_input", "thought", ""):
+                    elif st.lower() not in ("user_input", "thought", "system_message", ""):
                         tname = su.get("tool_name") or st
                         summary = str(su.get("summary") or su.get("text_delta") or tname)[:160]
                         if idx not in steps:
@@ -1874,6 +1896,8 @@ async def api_engines(request):
         eid = str(d.get("builtin"))
         if eid not in BUILTINS:
             return JSONResponse({"error": "unknown agent"}, status_code=400)
+        if d["action"] == "add" and eid == "antigravity" and not shutil.which("agy"):
+            return JSONResponse({"error": AGY_MISSING}, status_code=400)
         set_builtin(eid, d["action"] == "add")
         if d["action"] == "remove":
             await {"claude": chat, "antigravity": agy_chat}[eid].stop()
@@ -1909,6 +1933,12 @@ async def api_engines(request):
     return JSONResponse({"ok": True})
 
 
+def voice_engine(wanted: str) -> str:
+    """Voice only ever runs on an agent the user added. "" when they have added neither."""
+    added = enabled_builtins()
+    return wanted if wanted in added else (added[0] if added else "")
+
+
 async def api_voice(request):
     bad = guard(request)
     if bad:
@@ -1919,6 +1949,10 @@ async def api_voice(request):
         eng = str(d.get("engine") or voice.engine).strip().lower()
         if eng not in ("claude", "antigravity"):
             eng = voice.engine
+        eng = voice_engine(eng)
+        if not eng:
+            return JSONResponse({"error": "Add Claude or Antigravity with + / - first: the voice line runs on one of them."},
+                                status_code=400)
         mdl = agy_chat.model if eng == "antigravity" else None
         r = await asyncio.to_thread(voice.start, eng, mdl)
     elif action == "engine":

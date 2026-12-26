@@ -186,6 +186,8 @@
     if (cModel !== undefined) S.claudeModel = cModel || '';
     if (Array.isArray(cModels) && cModels.length) S.claudeModels = cModels;
     document.querySelectorAll('#engSwitch button').forEach((b) => b.classList.toggle('on', b.dataset.eng === S.engine));
+    const pick = document.querySelector('#engSwitch select');
+    if (pick) pick.value = S.engine;
     const lab = $('useLab');
     if (lab) lab.textContent = custom() ? `${custom().label} · no usage gauge` : S.engine === 'antigravity' ? 'Gemini · weekly usage' : 'Claude · weekly usage';
     if (custom()) { $('useNum').textContent = '—'; $('useBar').style.width = '0'; $('use5').textContent = ''; }
@@ -260,22 +262,28 @@
         $('engKey').value = ''; $('engDialog').close(); toast('Added. Pick it at the top.');
       });
   });
+  const narrow = matchMedia('(max-width:640px)');
+  narrow.addEventListener('change', () => { if (S.custom) { addEngines(S.custom, S.builtins); renderEngine(S.engine); } });
   function addEngines(list, builtins) {
     S.custom = list || []; S.builtins = builtins || [];
     const all = [...S.builtins.map((id) => ({ id, label: BUILTIN[id] })), ...S.custom];
-    $('engSwitch').innerHTML = all.map((c) => `<button data-eng="${esc(c.id)}">${c.id === 'antigravity' ? '<i class="glyph">✦</i>' : ''}${esc(c.label)}</button>`).join('');
+    $('engSwitch').innerHTML = narrow.matches || all.length > 3   // phones, or more than three agents: one dropdown
+      ? `<select aria-label="Active agent">${all.map((c) => `<option value="${esc(c.id)}">${esc(c.label)}</option>`).join('')}</select>`
+      : all.map((c) => `<button data-eng="${esc(c.id)}">${c.id === 'antigravity' ? '<i class="glyph">✦</i>' : ''}${esc(c.label)}</button>`).join('');
+    if ($('engSwitch').querySelector('select')) $('engSwitch').querySelector('select').value = S.engine;
     $('engSwitch').hidden = !all.length;
     document.querySelectorAll('#vEngSwitch button').forEach((b) => { b.hidden = !S.builtins.includes(b.dataset.veng); });
     renderEngList();
   }
-  $('engSwitch').addEventListener('click', (ev) => {
-    const eng = ev.target.closest('button')?.dataset.eng;
+  $('engSwitch').addEventListener('change', (ev) => pickEngine(ev.target.value));
+  $('engSwitch').addEventListener('click', (ev) => pickEngine(ev.target.closest('button')?.dataset.eng));
+  function pickEngine(eng) {
     if (!eng || eng === S.engine) return;
     post(BASE + '/api/engine', { engine: eng }).then((r) => {
       if (r.error) toast(r.error, 1);
       else { renderEngine(eng, r.agy_model); setChannel('chat'); toast(`Engine: ${engName()}`); }
     });
-  });
+  }
 
   // ── transcript ──────────────────────────────────────────
   let drawerOpen = false;
@@ -452,7 +460,7 @@
     spark($('spAct'), act, '#9d8cff');
     const pr = v.priorities || { top: [] };
     $('dirSub').textContent = `top.3 · ${pr.open} open` + (pr.hidden ? ` · ${pr.hidden} hidden` : '');
-    $('directives').innerHTML = pr.top.length ? pr.top.map((d) => `<li><div>${esc(d.title)}<em>${esc(d.tag || '')}</em></div></li>`).join('')
+    $('directives').innerHTML = pr.top.length ? pr.top.map((d) => `<li><div><span>${esc(d.title)}</span><em>${esc(d.tag || '')}</em></div></li>`).join('')
       : '<li class="muted">Nothing open</li>';
     const sk = v.skills || { project: [], quick: [], other: 0 };
     const grid = $('skills'); grid.innerHTML = '';
@@ -498,8 +506,8 @@
     S.voice = v; S.ptt = v.ptt || S.ptt;
     const veng = v.engine === 'antigravity' ? 'antigravity' : 'claude';
     document.querySelectorAll('#vEngSwitch button').forEach((b) => b.classList.toggle('on', b.dataset.veng === veng));
-    const txt = { ours: v.ready ? 'live' : 'starting…', external: 'running (other window)', off: 'off' }[v.mode];
-    $('vStatus').textContent = txt; $('sVoice').textContent = v.mode === 'off' ? 'off' : (v.ready ? 'live' : v.mode === 'ours' ? 'starting' : 'external');
+    const txt = { ours: v.stopping ? 'ending…' : v.ready ? 'live' : 'starting…', external: 'running (other window)', off: 'off' }[v.mode];
+    $('vStatus').textContent = txt; $('sVoice').textContent = v.mode === 'off' ? 'off' : (v.stopping ? 'ending' : v.ready ? 'live' : v.mode === 'ours' ? 'starting' : 'external');
     $('vTalk').textContent = v.mic === 'open' ? 'hands-free listening' : `hold ${String(v.ptt).toUpperCase()}`;
     const btn = $('callBtn');
     btn.classList.toggle('live', v.mode !== 'off' && (v.ready || v.mode === 'external'));
@@ -608,6 +616,14 @@
   }
 
   // ── add-on slot ─────────────────────────────────────────
+  // Phones: vault data, skills and add-ons fold away. Wider screens keep them open.
+  const phone = matchMedia('(max-width:820px)');
+  const folds = document.querySelectorAll('details.fold');
+  const setFolds = () => folds.forEach((d) => { d.open = !phone.matches; });
+  folds.forEach((d) => d.querySelector('summary').addEventListener('click', (e) => { if (!phone.matches) e.preventDefault(); }));
+  phone.addEventListener('change', setFolds);
+  setFolds();
+
   // Each add-on lives in static/addons/<id>/ and is listed in static/addons/addons.json. It gets window.JOS:
   // a sidebar slot, an optional center-stage pane, and the live voice/chat state. Add-ons never touch the core.
   const hooks = {};

@@ -9,6 +9,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 CORE = Path(__file__).resolve().parent.parent / "core"
 os.environ["JOS_NO_AUTOSTART"] = "1"
@@ -152,6 +153,26 @@ class EngineApiTests(unittest.TestCase):
     def test_voice_line_rejects_nvidia(self):
         r = self.c.post("/api/voice/engine", json={"engine": "nvidia"}, headers=self.h)
         self.assertEqual(r.status_code, 400)
+
+
+class VoiceEngineTests(unittest.TestCase):
+    def test_voice_only_uses_added_agents(self):
+        for added, wanted, got in ((["antigravity"], "claude", "antigravity"), (["claude"], "claude", "claude"), ([], "claude", "")):
+            with mock.patch.object(jos, "enabled_builtins", lambda: added):
+                self.assertEqual(jos.voice_engine(wanted), got)
+
+
+class ClaudeErrorTests(unittest.TestCase):
+    def test_unstreamed_errors_are_shown(self):
+        from types import SimpleNamespace as R
+        why = jos.claude_error(R(is_error=True, result="Not logged in \u00b7 Please run /login"), False)
+        self.assertIn("Not logged in", why)
+        self.assertIn("run `claude`", why)
+        with mock.patch.object(jos.shutil, "which", lambda name: None):
+            self.assertIn("Install Claude Code", jos.claude_error(R(is_error=True, result="Not logged in"), False))
+        self.assertEqual(jos.claude_error(R(is_error=True, result=None, errors=["boom"]), False), "boom")
+        self.assertEqual(jos.claude_error(R(is_error=False, result="hi"), False), "")
+        self.assertEqual(jos.claude_error(R(is_error=True, result="x"), True), "")
 
 
 if __name__ == "__main__":

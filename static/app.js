@@ -207,7 +207,7 @@ async function syncLiveCore(forceReload = false) {
   $("#stopCoreBtn").classList.toggle("hidden", !st.online);
   if (st.online) {
     coreWaits = 0;
-    pill.textContent = "Live Core Online";
+    pill.textContent = "Online";
     pill.className = "pill pill-ok";
     bootBtn.classList.add("hidden");
     offlineBox.classList.add("hidden");
@@ -238,7 +238,7 @@ async function syncLiveCore(forceReload = false) {
       clearTimeout(coreTimer);
       coreTimer = setTimeout(() => syncLiveCore(), 1500);
     }
-    pill.textContent = "Live Core Offline";
+    pill.textContent = "Offline";
     pill.className = "pill pill-warn";
     bootBtn.classList.toggle("hidden", needsSetup || !!st.setupRunning);
     offlineBox.classList.remove("hidden");
@@ -270,7 +270,7 @@ async function bootLiveCore() {
     showToast("Live Core is online!");
     await syncLiveCore(true);
   } else {
-    showToast(res.error || "Starting... click Reload Core in a moment.");
+    showToast(res.error || "Starting... click Reload in a moment.");
     setTimeout(() => syncLiveCore(true), 2500);
   }
 }
@@ -563,9 +563,10 @@ async function renderPriorities(area) {
   const [initY, initM] = selectedDate.split("-").map(Number);
   let viewYear = initY || now.getFullYear();
   let viewMonth = (initM ? initM - 1 : now.getMonth()); // 0-indexed
-  let calCollapsed = false;
-  let noteCollapsed = false;
-  let prioCollapsed = false;
+  const startMin = matchMedia("(max-width: 900px)").matches; // phones open with the cards minimized
+  let calCollapsed = startMin;
+  let noteCollapsed = startMin;
+  let prioCollapsed = startMin;
 
   const MONTHS = [
     "January", "February", "March", "April", "May", "June",
@@ -715,6 +716,12 @@ async function renderPriorities(area) {
     $("#prioToggleBtn").textContent = prioCollapsed ? "Expand" : "Minimize";
   };
 
+  if (startMin) {
+    for (const [body, btn] of [["#calBody", "#calToggleBtn"], ["#dailyNoteBody", "#noteToggleBtn"], ["#prioBody", "#prioToggleBtn"]]) {
+      $(body).classList.add("hidden");
+      $(btn).textContent = "Expand";
+    }
+  }
   drawCalendar();
   await selectDay(selectedDate, false);
 }
