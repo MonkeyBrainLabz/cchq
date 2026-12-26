@@ -10,6 +10,9 @@
   const CMD_URL = (window.JOS_BASE || '') + '/static/addons/ytmusic/cmd.json';
   const DUCK = 0.2;
 
+  // Phone browsers run no extensions, so YT Music can't be framed there: hand off to the real app instead.
+  const PHONE = /Android|iPhone|iPad|iPod/.test(navigator.userAgent);
+  let phoneUrl = ORIGIN + '/';
   let frame = null, bridgeSeen = 0, loadedAt = 0, lastCmd = null, ducked = false, duckT = null;
 
   // ── sidebar card ──
@@ -34,7 +37,15 @@
   ctl.appendChild(openBtn);
   const warn = document.createElement('div'); warn.className = 'ytm-warn';
   card.append(top, ctl, warn);
-  J.on('stage', (id) => { openBtn.textContent = id === 'ytmusic' ? '◂ Core' : 'Open ▸'; });
+  if (PHONE) {
+    ctl.querySelectorAll('button:not(.ytm-open)').forEach((b) => b.remove());   // no remote control of another app
+    openBtn.textContent = 'Open app ▸';
+    openBtn.onclick = () => window.open(phoneUrl, '_blank', 'noopener');
+    artist.textContent = 'Plays in the YT Music app on your phone';
+    title.textContent = 'YT Music';
+    st.textContent = '';
+  }
+  J.on('stage', (id) => { if (!PHONE) openBtn.textContent = id === 'ytmusic' ? '◂ Core' : 'Open ▸'; });
 
   // ── the player pane ──
   const body = J.pane('ytmusic', 'YT Music · music.youtube.com');
@@ -85,6 +96,12 @@
 
   // ── commands from the agent (tools/ytm.py → cmd.json) ──
   function run(c) {
+    if (PHONE) {   // the PC plays it; here we only remember the link so Open goes to the same thing
+      if (c.cmd === 'load' && typeof c.url === 'string' && c.url.startsWith(ORIGIN + '/')) {
+        phoneUrl = c.url; if (c.label) artist.textContent = c.label;
+      }
+      return;
+    }
     // the agent started something: ask the command center to bring the Live Core into view so you catch it
     if (['load', 'open', 'play', 'next', 'prev'].includes(c.cmd) && window.parent !== window) {
       window.parent.postMessage({ type: 'cchq-show' }, window.location.origin);
