@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
+import urllib.request
 import socket
 import subprocess
 import threading
@@ -27,6 +29,20 @@ def port_is_open(host: str, port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.settimeout(0.4)
         return s.connect_ex((host, port)) == 0
+
+
+def sign_in_url() -> str:
+    return f"{URL}/?t={cc_server.load_or_create_persistent_token()}"
+
+
+def is_command_center() -> bool:
+    nonce = secrets.token_hex(16)
+    try:
+        with urllib.request.urlopen(f"{URL}/api/identify?n={nonce}", timeout=5) as r:
+            got = str(json.load(r)["mac"])
+        return secrets.compare_digest(got.encode("utf-8"), cc_server.identity_mac("cc", nonce).encode("utf-8"))
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 # Chromium browsers known by name: (install folder under Program Files or LOCALAPPDATA, exe, profile folder).
@@ -51,10 +67,10 @@ def browser_command(choice: str) -> list[str] | None:
         for root in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"), local):
             exe = os.path.join(root or "", folder, name)
             if root and os.path.isfile(exe):
-                return [exe, f"--profile-directory={_last_used_profile(os.path.join(local, data))}", f"--app={URL}"]
+                return [exe, f"--profile-directory={_last_used_profile(os.path.join(local, data))}", f"--app={sign_in_url()}"]
         return None
     if os.path.isfile(choice) and "firefox" not in os.path.basename(choice).lower():
-        return [choice, f"--app={URL}"]
+        return [choice, f"--app={sign_in_url()}"]
     return None
 
 
@@ -82,9 +98,18 @@ def _browser_alive(exe: str) -> bool:
 
 def main() -> None:
     already_running = port_is_open(HOST, PORT)
+    if already_running and not is_command_center():
+        message = f"Something else is using port {PORT}, so the Command Center was not opened."
+        if os.name == "nt":
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, message, "Command Center", 0x30)
+        print(message)
+        return
     httpd = None
     if not already_running:
-        httpd = cc_server.CommandCenterServer((HOST, PORT), cc_server.CommandCenterHandler, allow_tailscale=False)
+        httpd = cc_server.CommandCenterServer((HOST, PORT), cc_server.CommandCenterHandler, allow_tailscale=False,
+                                              auth_token=cc_server.load_or_create_persistent_token())
+        httpd.require_login, httpd.token_file = True, cc_server.token_path()
         cc_server.core_watchdog()   # the command center owns the CCHQ engine: start it, keep it up
         t = threading.Thread(target=httpd.serve_forever, daemon=True)
         t.start()
@@ -110,7 +135,7 @@ def main() -> None:
             httpd.shutdown()
             httpd.server_close()
     else:
-        webbrowser.open(URL)
+        webbrowser.open(sign_in_url())
         if httpd is not None:
             try:
                 while True:

@@ -131,9 +131,16 @@ class EngineApiTests(unittest.TestCase):
 
     def test_bad_host_and_origin_refused(self):
         r = self.c.post("/api/engine", json={"engine": "antigravity"}, headers={**self.h, "host": "evil.com"})
-        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.status_code, 400)          # refused before the route
         r = self.c.post("/api/engine", json={"engine": "antigravity"}, headers={**self.h, "origin": "http://evil.com"})
         self.assertEqual(r.status_code, 403)
+
+    def test_page_with_the_token_needs_proof_or_the_sign_in(self):
+        self.assertEqual(self.c.get("/", headers={}).status_code, 401)
+        r = self.c.get("/", headers={"x-cchq-proof": jos.identity_mac("proxy", "page")})
+        self.assertEqual(r.status_code, 200)
+        r = self.c.get("/?t=" + jos.identity_mac("engine", "login"))
+        self.assertIn("httponly", r.headers["set-cookie"].lower())
 
     def test_switch_engines(self):
         r = self.post({"engine": "antigravity"})

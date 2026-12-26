@@ -3,7 +3,7 @@
    In a normal top-level YT Music tab it does nothing. */
 (function () {
   if (window.top === window) return;                                  // not framed: stay out of the way
-  const LOCAL = /^http:\/\/(127\.0\.0\.1|localhost):\d+$/;            // the dashboard, on whatever port it was started
+  const LOCAL = /^http:\/\/(127\.0\.0\.1|localhost):(8765|8795)$/;            // the dashboard, on whatever port it was started
   const anc = (location.ancestorOrigins && location.ancestorOrigins[0]) || '';
   if (!LOCAL.test(anc)) return;                                      // framed by something else: do nothing
 

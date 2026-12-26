@@ -226,13 +226,17 @@
     post(BASE + '/api/engines', { action: 'models', url: $('engUrl').value.trim(), key: $('engKey').value })
       .then((r) => { if (ask === modelAsk) $('engModels').innerHTML = (r.models || []).map((m) => `<option value="${esc(m)}">`).join(''); });
   }
-  $('engUrl').addEventListener('change', loadModels);
+  let keyOrigin = '';
+  const originOf = () => { try { return new URL($('engUrl').value.trim()).origin; } catch (e) { return ''; } };
+  $('engKey').addEventListener('input', () => { keyOrigin = originOf(); });
+  $('engUrl').addEventListener('change', () => { if ($('engKey').value && keyOrigin && originOf() !== keyOrigin) $('engKey').value = ''; loadModels(); });
   $('engKey').addEventListener('change', loadModels);
   function fillProvider() {
     const [name, url] = PROVIDERS[$('engProvider').value];
     const builtin = url.startsWith('builtin:');
     $('engApi').hidden = builtin;
     if (builtin) { $('engUrl').value = ''; return; }
+    $('engKey').value = '';          // a key belongs to one provider: never carry it to the next
     $('engUrl').value = url;
     $('engLabel').value = url ? name.replace(' (this PC)', '') : '';
     warnFor();

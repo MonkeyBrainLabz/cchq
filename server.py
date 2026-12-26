@@ -23,6 +23,7 @@ import datetime as dt
 import http.client
 import importlib.util
 import hashlib
+import hmac
 import ipaddress
 import json
 import math
@@ -68,6 +69,10 @@ COOKIE_NAME = "mbl_session"
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{3,8}$")
 
 
+def token_path() -> Path:
+    return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "MBLCommandCenter" / "token.txt"
+
+
 def load_or_create_persistent_token() -> str:
     """Stable token for phone mode, stored outside the repo so the phone's cookie survives restarts."""
     base = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "MBLCommandCenter"
@@ -91,7 +96,8 @@ def _atomic_write_text(target: Path, text: str, keep_backup: bool = False) -> No
         except OSError:
             pass
     tmp = target.with_suffix(target.suffix + f".tmp.{secrets.token_hex(4)}")
-    tmp.write_text(text, encoding="utf-8")
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+        f.write(text)
     os.replace(tmp, target)
 
 
@@ -1020,11 +1026,58 @@ def build_handoff_card(cfg: dict, project_id: str) -> dict:
     return {"ok": True, "project": proj["name"], "markdown": card}
 
 
+def local_secret() -> bytes:
+    """Per-user secret the command center, the engine and the desktop launcher use to recognise each other, so
+    something else that grabbed a port first is not mistaken for them."""
+    path = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "MBLCommandCenter" / "local-secret.txt"
+    for _ in range(3):
+        try:
+            tok = path.read_text(encoding="utf-8").strip()
+            if len(tok) >= 32:
+                return tok.encode("utf-8")
+        except OSError:
+            pass
+        try:
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+                f.write(secrets.token_urlsafe(32))
+        except FileExistsError:
+            time.sleep(0.05)
+        except OSError:
+            break
+    raise OSError(f"cannot read or create {path}")
+
+
+def identity_mac(role: str, nonce: str) -> str:
+    return hmac.new(local_secret(), f"{role}:{nonce}".encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+_GENUINE = {"at": 0.0, "port": 0}
+
+
+def core_is_genuine() -> bool:
+    """True when whatever holds the engine port proves it is our engine."""
+    if _GENUINE["port"] == JOS_PORT and time.time() - _GENUINE["at"] < 2:
+        return True
+    nonce = secrets.token_hex(16)
+    conn = http.client.HTTPConnection(JOS_HOST, JOS_PORT, timeout=3)
+    try:
+        conn.request("GET", f"/api/identify?n={nonce}")
+        got = json.loads(conn.getresponse().read(2000))["mac"]
+        ok = secrets.compare_digest(str(got).encode("utf-8"), identity_mac("engine", nonce).encode("utf-8"))
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+        ok = False
+    finally:
+        conn.close()
+    _GENUINE.update(at=time.time() if ok else 0.0, port=JOS_PORT)
+    return ok
+
+
 def cchq_status() -> dict:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.settimeout(0.4)
         online = s.connect_ex((JOS_HOST, JOS_PORT)) == 0
-    return {"online": online, "url": CORE_PREFIX + "/"}
+    return {"online": online and core_is_genuine(), "url": CORE_PREFIX + "/"}
 
 
 CORE_SETUP = {"running": False, "error": ""}
@@ -1198,8 +1251,8 @@ TERM_LOCK = threading.Lock()
 def _term_audit(line: str) -> None:
     path = TERM_AUDIT_PATH or (Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "MBLCommandCenter" / "terminal-audit.log")
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as f:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a", encoding="utf-8") as f:
             f.write(f"{dt.datetime.now().strftime('%Y-%m-%d %H:%M:%S')} | {line}\n")
     except OSError:
         pass
@@ -1436,6 +1489,10 @@ def _term_check_pin_attempt(pin: object) -> tuple[bool, tuple[int, dict] | None]
     with TERM_ATTEMPT_LOCK:
         with TERM_AUTH_LOCK:
             now = time.time()
+            reset = _term_pin_path().with_name("pin-reset")
+            if reset.exists():              # made on the PC by the owner, to end a lockout someone else caused
+                reset.unlink(missing_ok=True)
+                _TERM_AUTH.update(fails=0, locked_until=0.0)
             if now < _TERM_AUTH["locked_until"]:
                 wait = int(_TERM_AUTH["locked_until"] - now) + 1
                 return False, (429, {"ok": False, "error": f"Too many wrong PINs. Try again in {(wait + 59) // 60} min.", "retry": wait})
@@ -1585,8 +1642,25 @@ def tailscale_https_name() -> str:
 
 
 class CommandCenterServer(ThreadingHTTPServer):
+    require_login = False   # this PC's own dashboard: on in the real app, so other accounts get nothing
     token_file = None   # phone mode with the stored token: re-read on every check
     https_host = ""     # phone mode only: our own ts.net name, served over HTTPS by tailscale
+
+    def process_request(self, request, client_address) -> None:
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
 
     def server_bind(self) -> None:
         if os.name == "nt":                 # otherwise another account can bind the same port and take requests
@@ -1598,6 +1672,7 @@ class CommandCenterServer(ThreadingHTTPServer):
                  terminal_enabled: bool = True):
         self.allow_tailscale = allow_tailscale
         self.terminal_enabled = terminal_enabled
+        self._slots = threading.BoundedSemaphore(128)
         self.auth_token = auth_token
         super().__init__(server_address, RequestHandlerClass)
 
@@ -1607,6 +1682,13 @@ class CommandCenterServer(ThreadingHTTPServer):
 
 
 class CommandCenterHandler(BaseHTTPRequestHandler):
+    timeout = 60        # an idle or trickling connection doesn't hold its thread for ever
+
+    def end_headers(self) -> None:
+        self.send_header("Content-Security-Policy", "frame-ancestors 'self'")   # no framing by other pages
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        super().end_headers()
+
     def log_message(self, format: str, *args) -> None:
         # Keep console clean
         pass
@@ -1735,7 +1817,7 @@ class CommandCenterHandler(BaseHTTPRequestHandler):
         # 3. Per-launch token. /core is the engine's own page: on loopback it authenticates with the
         #    engine's X-JOS-Token (only inside that page's HTML, enforced by the engine); off-loopback the
         #    session cookie still applies.
-        if core and not getattr(self.server, "allow_tailscale", False):
+        if core and not getattr(self.server, "allow_tailscale", False) and not getattr(self.server, "require_login", False):
             if self.headers.get("X-JOS-Token"):
                 return True
             self._send_json({"ok": False, "error": "Missing engine token"}, HTTPStatus.FORBIDDEN)
@@ -1772,17 +1854,19 @@ class CommandCenterHandler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return
             finally:
-                self.connection.settimeout(None)
+                self.connection.settimeout(self.timeout)
             self._body_consumed = True
             # the body can be held back past a Lock, PIN change or expiry: check again before acting
             if getattr(self.server, "allow_tailscale", False) and not self._term_require_unlocked(touch=False):
                 return
-        hdrs = {"X-Forwarded-Prefix": CORE_PREFIX}
+        hdrs = {"X-Forwarded-Prefix": CORE_PREFIX, "X-CCHQ-Proof": identity_mac("proxy", "page")}
         for k in ("Content-Type", "Accept", "X-JOS-Token", "If-None-Match", "Range"):
             if self.headers.get(k):
                 hdrs[k] = self.headers[k]
         if body is not None:
             hdrs["Content-Length"] = str(len(body))
+        if not core_is_genuine():
+            return self._send_json({"ok": False, "error": "CCHQ core is offline"}, HTTPStatus.BAD_GATEWAY)
         conn = http.client.HTTPConnection(JOS_HOST, JOS_PORT, timeout=120)
         try:
             conn.request(method, target, body, hdrs)   # never forwards Cookie or Origin
@@ -1917,7 +2001,10 @@ class CommandCenterHandler(BaseHTTPRequestHandler):
             # Non-loopback (phone) mode: EVERYTHING, including the HTML shell, needs the session.
             # The secret is never embedded in served pages; it travels only in the one-time
             # ?t= link (printed at startup) and then lives in an HttpOnly SameSite=Strict cookie.
-            if getattr(self.server, "allow_tailscale", False):
+            if path == "/api/identify":      # before the login: it proves who we are and gives nothing away
+                nonce = (parse_qs(parsed.query).get("n") or [""])[0][:64]
+                return self._send_json({"mac": identity_mac("cc", nonce)})
+            if getattr(self.server, "allow_tailscale", False) or getattr(self.server, "require_login", False):
                 link_tok = (parse_qs(parsed.query).get("t") or [""])[0]
                 if link_tok and self._token_ok(link_tok):
                     return self._login_redirect()
@@ -1926,7 +2013,9 @@ class CommandCenterHandler(BaseHTTPRequestHandler):
                     # Ask once more from our own page; that request is same-origin and carries it.
                     if path == "/" and self.headers.get("Sec-Fetch-Site") == "cross-site":
                         return self._step_into_app()
-                    raw = b"Unauthorized. Open the private login link printed by the Command Center server.\n"
+                    raw = (b"Unauthorized. Open the private login link printed by the Command Center server.\n"
+                           if getattr(self.server, "allow_tailscale", False) else
+                           b"Sign in first: open the Command Center from its app icon (MBLCommandCenter), once per browser.\n")
                     self.send_response(HTTPStatus.UNAUTHORIZED)
                     self.send_header("Content-Type", "text/plain; charset=utf-8")
                     self.send_header("Content-Length", str(len(raw)))
@@ -1935,6 +2024,9 @@ class CommandCenterHandler(BaseHTTPRequestHandler):
                     self.wfile.write(raw)
                     return
 
+            # another site (or another port on this PC) has no business calling the API, and some calls start processes
+            if path.startswith("/api/") and self.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site"):
+                return self._send_json({"ok": False, "error": "Cross-site request"}, HTTPStatus.FORBIDDEN)
             if path == "/api/config":
                 return self._send_json(load_config())
             if path == "/api/background":
@@ -2110,6 +2202,8 @@ class CommandCenterHandler(BaseHTTPRequestHandler):
                 return self._send_json({"ok": False, "error": "Invalid JSON"}, HTTPStatus.BAD_REQUEST)
 
             if path == "/api/config":
+                if getattr(self.server, "allow_tailscale", False) and not term_is_unlocked(self._unlock_cookie(), touch=False):
+                    body.pop("coreAutostart", None)     # starting the engine needs the PIN, so does autostart
                 try:
                     validate_and_save_config(body)
                 except ValueError as exc:
@@ -2181,14 +2275,17 @@ def main() -> None:
     token_file = None
     if args.token.strip():
         token = args.token.strip()
-    elif allow_ts and not os.environ.get("MBL_AUTH_TOKEN"):
+    elif not os.environ.get("MBL_AUTH_TOKEN"):
         token = load_or_create_persistent_token()
-        token_file = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "MBLCommandCenter" / "token.txt"
+        token_file = token_path()
     else:
         token = SESSION_TOKEN
 
     server = CommandCenterServer((args.host, args.port), CommandCenterHandler, allow_tailscale=allow_ts, auth_token=token,
                                  terminal_enabled=not args.no_terminal)
+    if not allow_ts:
+        server.require_login, server.token_file = True, token_file
+        print(f"Sign-in link for this PC (once per browser): http://{args.host}:{args.port}/?t={token}", flush=True)
     if allow_ts:
         server.https_host = tailscale_https_name()
         server.token_file = token_file

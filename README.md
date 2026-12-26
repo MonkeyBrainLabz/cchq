@@ -47,7 +47,7 @@ An installable app needs HTTPS, which Tailscale can provide:
 
 ## Security Defaults
 
-**Use it on a PC where you trust every account.** Another account or a sandboxed program on the same machine can reach the local server and obtain its key.
+**The dashboard needs a sign-in, even on the PC itself.** The app icon does it for you (once per browser), so other accounts and sandboxed programs on the machine get nothing. Running `python server.py` prints the sign-in link. To sign every browser and phone out, delete `%LOCALAPPDATA%\MBLCommandCenter\token.txt`. To end a PIN lockout from the PC, create an empty file `pin-reset` in the same folder.
 
 - Strictly binds to `127.0.0.1` by default + validates `Host` header (IP literals only, never `100.*` names).
 - Every POST needs `Content-Type: application/json`, a same-origin `Origin`, and the session token (header or cookie).

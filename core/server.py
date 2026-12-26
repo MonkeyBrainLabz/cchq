@@ -25,6 +25,8 @@ import base64
 import codecs
 import ctypes
 import datetime as dt
+import hashlib
+import hmac
 import json
 import mimetypes
 import os
@@ -46,6 +48,8 @@ from pathlib import Path
 import uvicorn
 from sse_starlette.sse import EventSourceResponse
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.responses import HTMLResponse, JSONResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
@@ -766,6 +770,8 @@ class Chat:
         self.q.put_nowait((text, hidden, images, thumbs))
 
     async def stop(self):
+        while not self.q.empty():        # Stop and New also drop whatever is still waiting
+            self.q.get_nowait()
         self._drop_asks()
         if self.cur and not self.cur.done():
             self.cur.cancel()
@@ -967,6 +973,8 @@ class AgyChat:
         self.q.put_nowait((text, hidden, images, thumbs))
 
     async def stop(self):
+        while not self.q.empty():        # Stop and New also drop whatever is still waiting
+            self.q.get_nowait()
         if self.proc is not None and self.proc.returncode is None:
             try:
                 self.proc.terminate()
@@ -1240,9 +1248,11 @@ def stored_engines() -> list[dict]:
 
 
 def save_engines(entries: list[dict]):
-    ENGINE_STORE.parent.mkdir(parents=True, exist_ok=True)
+    ENGINE_STORE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = ENGINE_STORE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(entries, indent=2), encoding="utf-8")
+    tmp.unlink(missing_ok=True)
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+        f.write(json.dumps(entries, indent=2))
     os.replace(tmp, ENGINE_STORE)
 
 
@@ -1321,7 +1331,7 @@ def provider_models(url: str, key: str) -> list[str]:
                                  headers={"Authorization": f"Bearer {key}"} if key else {})
     try:
         with _OPENER.open(req, timeout=15) as resp:
-            return sorted(str(m["id"]) for m in json.load(resp)["data"])[:1000]
+            return sorted(str(m["id"]) for m in json.loads(resp.read(2_000_000))["data"])[:1000]
     except (OSError, ValueError, KeyError, TypeError):
         return []
 
@@ -1574,9 +1584,14 @@ class CustomChat(AgyChat):
                     raise RuntimeError(BUSY) from None
                 raise RuntimeError(f"couldn't reach {self.spec['url']}: {e.reason}") from None
             with resp:
-                for line in resp:
-                    if cancel.is_set():
+                got, deadline = 0, time.time() + 900
+                while True:
+                    line = resp.readline(1_000_000)
+                    if not line or cancel.is_set():
                         return
+                    got += len(line)
+                    if got > 8_000_000 or time.time() > deadline:
+                        raise RuntimeError("the reply was too long, so it was cut off")
                     line = line.decode("utf-8", "replace").strip()
                     if not line.startswith("data:") or line.endswith("[DONE]"):
                         continue
@@ -1685,15 +1700,59 @@ def guard(request) -> JSONResponse | None:
     return None
 
 
+def local_secret() -> bytes:
+    """Per-user secret the command center, the engine and the desktop launcher use to recognise each other, so
+    something else that grabbed a port first is not mistaken for them."""
+    path = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "MBLCommandCenter" / "local-secret.txt"
+    for _ in range(3):
+        try:
+            tok = path.read_text(encoding="utf-8").strip()
+            if len(tok) >= 32:
+                return tok.encode("utf-8")
+        except OSError:
+            pass
+        try:
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+                f.write(secrets.token_urlsafe(32))
+        except FileExistsError:
+            time.sleep(0.05)
+        except OSError:
+            break
+    raise OSError(f"cannot read or create {path}")
+
+
+def identity_mac(role: str, nonce: str) -> str:
+    return hmac.new(local_secret(), f"{role}:{nonce}".encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+async def api_identify(request):
+    return JSONResponse({"mac": identity_mac("engine", request.query_params.get("n", "")[:64])})
+
+
 async def index(request):
     if request.headers.get("host", "") not in HOSTS:
         return HTMLResponse("forbidden", status_code=403)
+    # The page carries the token that drives the agent, so it goes only to the owner: through the signed-in command
+    # center (which proves itself), or a browser that opened the sign-in link printed at start.
+    login, cookie = identity_mac("engine", "login"), f"cchq_engine_{PORT}"
+    given = request.query_params.get("t", "")
+    if given and secrets.compare_digest(given.encode("utf-8"), login.encode("utf-8")):
+        resp = HTMLResponse('<!doctype html><meta http-equiv="refresh" content="0;url=/"><a href="/">Open</a>',
+                            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+        resp.set_cookie(cookie, login, max_age=31536000, httponly=True, samesite="strict")
+        return resp
+    if not (secrets.compare_digest(request.headers.get("x-cchq-proof", "").encode("utf-8"),
+                                   identity_mac("proxy", "page").encode("utf-8"))
+            or secrets.compare_digest(request.cookies.get(cookie, "").encode("utf-8"), login.encode("utf-8"))):
+        return HTMLResponse("Open this through the Command Center, or use the sign-in link printed by the engine.", status_code=401)
     # Behind the command center the page lives under a prefix (X-Forwarded-Prefix: /core); standalone it is "".
     prefix = request.headers.get("x-forwarded-prefix", "")
     prefix = prefix if re.fullmatch(r"/[A-Za-z0-9_-]{1,32}", prefix) else ""
     html = ((HERE / "static" / "index.html").read_text(encoding="utf-8")
             .replace("__JOS_TOKEN__", TOKEN).replace("__V__", asset_version()).replace("__JOS_BASE__", prefix))
-    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+    return HTMLResponse(html, headers={"Cache-Control": "no-store", "X-Frame-Options": "SAMEORIGIN",
+                                       "Content-Security-Policy": "frame-ancestors 'self'"})
 
 
 async def events(request):
@@ -2027,12 +2086,19 @@ app = Starlette(
         Route("/api/engines", api_engines, methods=["POST"]),
         Route("/api/voice/{action}", api_voice, methods=["POST"]),
         Route("/api/skill", api_skill, methods=["POST"]),
+        Route("/api/identify", api_identify),
         Mount("/static", FreshStatic(directory=str(HERE / "static")), name="static"),
     ],
     lifespan=lifespan,
+    # every route, the static files included, answers only to this PC's own names (no DNS rebinding)
+    middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=sorted({h.rsplit(":", 1)[0] for h in HOSTS}))],
 )
 
 if __name__ == "__main__":
+    try:
+        print(f"Using it without the command center? Sign in once: http://127.0.0.1:{PORT}/?t={identity_mac('engine', 'login')}", flush=True)
+    except OSError:
+        pass
     try:
         uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")
     except SystemExit:

@@ -733,6 +733,59 @@ class AuditFixTests(unittest.TestCase):
         self.assertFalse(handler._token_ok("a" * 40))
 
 
+class LocalLoginTests(unittest.TestCase):
+    """The PC's own dashboard: other accounts and sandboxed programs on the machine get nothing without the login."""
+
+    def setUp(self) -> None:
+        self.srv = cc.CommandCenterServer(("127.0.0.1", 0), cc.CommandCenterHandler, auth_token="k" * 40)
+        self.srv.require_login = True
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def tearDown(self) -> None:
+        self.srv.shutdown(); self.srv.server_close()
+
+    def _get(self, path, headers=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port, timeout=10)
+        c.request("GET", path, headers=headers or {})
+        r = c.getresponse(); body = r.read(); c.close()
+        return r, body
+
+    def test_nothing_without_the_login(self) -> None:
+        for path in ("/", "/api/config", "/api/priorities", "/core/"):
+            r, body = self._get(path)
+            self.assertEqual(r.status, 401, path)
+            self.assertNotIn(b"k" * 40, body)
+
+    def test_sign_in_link_gives_a_cookie_that_works(self) -> None:
+        r, _ = self._get("/?t=" + "k" * 40)
+        jar = r.getheader("Set-Cookie").split(";", 1)[0]
+        self.assertEqual(self._get("/api/config", {"Cookie": jar})[0].status, 200)
+
+    def test_identity_proof_and_no_framing_or_cross_site_reads(self) -> None:
+        r, body = self._get("/api/identify?n=abc")
+        self.assertEqual(json.loads(body)["mac"], cc.identity_mac("cc", "abc"))
+        self.assertIn("frame-ancestors", r.getheader("Content-Security-Policy"))
+        r, _ = self._get("/api/config", {"Sec-Fetch-Site": "cross-site", "X-MBL-Token": "k" * 40})
+        self.assertEqual(r.status, 403)
+
+
+class ImpostorEngineTests(unittest.TestCase):
+    """Something else holding the engine port is not treated as the Live Core."""
+
+    def test_no_proof_means_not_online(self) -> None:
+        class Impostor(BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_GET(self):
+                raw = b'{"mac": "nope"}'
+                self.send_response(200); self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), Impostor)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close); self.addCleanup(srv.shutdown)
+        with mock.patch.object(cc, "JOS_PORT", srv.server_port):
+            self.assertFalse(cc.core_is_genuine())
+            self.assertFalse(cc.cchq_status()["online"])
+
+
 class FakeCore(BaseHTTPRequestHandler):
     """Stand-in for the CCHQ engine behind /core."""
     seen: list = []
@@ -744,6 +797,9 @@ class FakeCore(BaseHTTPRequestHandler):
         FakeCore.seen.append({"method": self.command, "path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}, "body": body})
 
     def do_GET(self):
+        if self.path.startswith("/api/identify?n="):
+            raw = json.dumps({"mac": cc.identity_mac("engine", self.path.split("=", 1)[1])}).encode()
+            self.send_response(200); self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw); return
         self._record()
         if self.path.startswith("/api/events"):
             self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
@@ -1225,12 +1281,14 @@ class CoreAutostartTests(unittest.TestCase):
 class BrowserChoiceTests(unittest.TestCase):
     def test_browser_is_the_users_choice(self):
         import desktop
+        fake = mock.patch.object(cc, "load_or_create_persistent_token", lambda: "test-token")   # never read the real one
+        fake.start(); self.addCleanup(fake.stop)
         self.assertIsNone(desktop.browser_command(""))                       # system default
         self.assertIsNone(desktop.browser_command("no-such-browser"))
         with tempfile.TemporaryDirectory() as d:
             exe = os.path.join(d, "mybrowser.exe")
             Path(exe).write_bytes(b"")
-            self.assertEqual(desktop.browser_command(exe), [exe, f"--app={desktop.URL}"])
+            self.assertEqual(desktop.browser_command(exe), [exe, f"--app={desktop.URL}/?t=test-token"])
             fox = os.path.join(d, "firefox.exe")
             Path(fox).write_bytes(b"")
             self.assertIsNone(desktop.browser_command(fox))                  # no --app outside Chromium
