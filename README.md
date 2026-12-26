@@ -46,6 +46,9 @@ An installable app needs HTTPS, which Tailscale can provide:
 3. Open `https://<pc-name>.<tailnet>.ts.net/?t=<token>` on the phone once, then use the browser menu: **Add to Home screen** → **Install**.
 
 ## Security Defaults
+
+**Use it on a PC where you trust every account.** Another account or a sandboxed program on the same machine can reach the local server and obtain its key.
+
 - Strictly binds to `127.0.0.1` by default + validates `Host` header (IP literals only, never `100.*` names).
 - Every POST needs `Content-Type: application/json`, a same-origin `Origin`, and the session token (header or cookie).
 - `paths` in `config.json` can't be changed from the browser.
