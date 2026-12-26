@@ -2190,8 +2190,6 @@ class CommandCenterHandler(BaseHTTPRequestHandler):
             if not self._check_post_guards(core=is_core):
                 return
             if is_core:
-                if getattr(self.server, "allow_tailscale", False) and path.startswith(CORE_PREFIX + "/api/engines"):
-                    return self._send_json({"ok": False, "error": "Add engines on the PC itself"}, HTTPStatus.FORBIDDEN)
                 return self._core_proxy("POST", parsed)
             try:
                 max_b = 18_000_000 if path == "/api/background" else 2_000_000

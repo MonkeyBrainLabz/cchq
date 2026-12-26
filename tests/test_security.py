@@ -987,15 +987,17 @@ class CoreProxyTests(unittest.TestCase):
             st, _, _ = self._r(self.remote, "POST", "/api/nope", big, h)
             self.assertEqual(st, 400)                                        # over the 2 MB JSON limit: clean 400, not a reset
 
-    def test_engines_cannot_be_added_from_the_phone(self) -> None:
-        orig = cc.CommandCenterHandler._core_proxy
-        cc.CommandCenterHandler._core_proxy = lambda h, m, p: h._send_json({"ok": True, "proxied": True})
-        try:
-            st, raw, _ = self._r(self.remote, "POST", "/core/api/engines", {"action": "add"}, {"X-JOS-Token": "x", "Cookie": self.cookie})
-            self.assertEqual(st, 403)
-            self.assertNotIn(b"proxied", raw if isinstance(raw, bytes) else json.dumps(raw).encode())
-        finally:
-            cc.CommandCenterHandler._core_proxy = orig
+    def test_engines_from_the_phone_need_the_pin(self) -> None:
+        add = {"action": "add", "label": "x"}
+        head = {"X-JOS-Token": "x", "X-MBL-Token": self.token}
+        st, _, _ = self._r(self.remote, "POST", "/core/api/engines", add, head)
+        self.assertIn(st, (401, 403), "locked phone")
+        st, _, hd = self._r(self.remote, "POST", "/api/term/setpin", {"pin": "123456", "code": cc.pin_setup_code()}, {"X-MBL-Token": self.token})
+        self.assertEqual(st, 200)
+        head["Cookie"] = next(v for k, v in hd.items() if k.lower() == "set-cookie").split(";")[0]
+        for body in (add, {"action": "models"}, {"action": "remove", "id": "x"}):
+            st, _, _ = self._r(self.remote, "POST", "/core/api/engines", body, head)
+            self.assertEqual(st, 200, body)
 
     def test_r1_n4_start_cchq_needs_the_pin_in_remote_mode(self) -> None:
         orig = cc.start_cchq

@@ -245,7 +245,7 @@ main.addon-on .stage,main.addon-on .states,main.addon-on .caption,main.addon-on 
 #engDialog button{padding:9px 16px;border:1px solid var(--line2);border-radius:8px;background:transparent;color:var(--txt);cursor:pointer;font-family:var(--mono)}
 .eng-actions,.eng-row{display:flex;justify-content:flex-end;gap:8px;align-items:center}
 .eng-row{justify-content:space-between;margin-bottom:8px}
-#engDialog #engWarn{opacity:1;color:var(--amber)}
+#engDialog #engWarn,#engDialog #engRemote{opacity:1;color:var(--amber)}
 .switch[hidden],#engApi[hidden],.veng button[hidden]{display:none}
 
 /* phones: one scrolling column, chat bar pinned at the bottom (the desktop grid needs ~900px) */

@@ -217,6 +217,7 @@
     $('engWarn').textContent = nim ? NIM_WARNING : ''; $('engWarn').hidden = !nim;
   }
   $('engUrl').addEventListener('input', warnFor);
+  $('engRemote').hidden = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
   $('engProvider').innerHTML = PROVIDERS.map(([n], i) => `<option value="${i}">${n}</option>`).join('');
   let modelAsk = 0;
   function loadModels() {

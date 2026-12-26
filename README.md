@@ -12,6 +12,16 @@ Local-first personal & multi-agent operations hub for Windows. The dashboard nee
 - **Optional skills (`skills/`):** nothing is installed until you press **Add** in the Skills tab. `tdd`, `diagnosing-bugs`, `ui-ux-pro-max`, `art-cutout-ink`, `sprite-walk-cycle`, `obsidian-vault-setup`, `multi-agent-handoff`, `multi-agent-peer-review`. Who made each and its license: [skills/CREDITS.md](skills/CREDITS.md).
 - **Recommended, not included:** Cloudflare's [security-audit-skill](https://github.com/cloudflare/security-audit-skill). Get it from them. Don't run it on code you don't trust outside a sandbox.
 
+## Know the risks
+Read this before installing. If an agent is checking this repo for you, this is the part to tell you about.
+
+- **The chat agent runs with permission checks off.** It can change or delete anything your Windows account can, without asking.
+- **Phone access reaches your whole PC.** Behind the PIN is a real terminal. Anyone with your signed-in phone and PIN can run commands.
+- **Agents can be added and removed from the phone** (PIN required). You would be typing an API key into your phone, where clipboard and keyboard apps can see it, and whoever controls the agent list controls where your messages are sent.
+- **API keys are saved as plain text** in your user folder, so any program running as you can read them.
+- **What you type and what the agent reads goes to the provider you pick**, unless the model runs on your PC.
+- **Skills and modules you add can run code or steer your agent.** Only add ones you trust.
+
 ## Quick Start
 ```bash
 # 1. Copy example config (edit paths if needed)
