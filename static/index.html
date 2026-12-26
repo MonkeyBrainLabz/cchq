@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="mbl-token" content="__MBL_TOKEN__" />
+  <title>Monkey Brain Labz — Command Center OS</title>
+  <link rel="icon" type="image/jpeg" href="/assets/mbl-logo.jpg" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar Navigation -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand-box">
+        <img id="brandLogo" src="/assets/mbl-logo.jpg" alt="Studio Logo" class="brand-logo" />
+        <div class="brand-meta">
+          <div id="brandName" class="brand-name">Monkey Brain Labz</div>
+          <div id="brandSubtitle" class="brand-sub">Command Center OS</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="navList">
+        <button class="nav-item hidden" data-tab="terminal">PC Terminal</button>
+        <button class="nav-item active" data-tab="agents">Agents &amp; Live Core</button>
+        <button class="nav-item" data-tab="priorities">Priorities &amp; Feed</button>
+        <button class="nav-item" data-tab="projects">Projects &amp; Handoffs</button>
+        <button class="nav-item" data-tab="reviews">Peer Review Queue</button>
+        <button class="nav-item" data-tab="skills">Skills &amp; Cloud GPU</button>
+        <button class="nav-item" data-tab="leads">Leads &amp; Docs</button>
+        <button class="nav-item" data-tab="vitals">OS Vitals &amp; Cleanup</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="btn btn-outline btn-full" id="openSettingsBtn">Theme &amp; Modules</button>
+        <div class="sidebar-badge">Local-First &bull; 127.0.0.1</div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-area">
+      <!-- Top Bar + Quick-Capture Inbox -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="mobile-menu-btn" id="mobileMenuBtn" aria-label="Toggle menu">&#9776;</button>
+          <h1 id="pageTitle" class="page-title">Priorities &amp; Feed</h1>
+        </div>
+
+        <form class="quick-capture" id="quickCaptureForm">
+          <select id="captureCategory" aria-label="Category">
+            <option value="Idea">Idea</option>
+            <option value="Lead">Lead</option>
+            <option value="Task">Task</option>
+            <option value="Personal">Personal</option>
+          </select>
+          <input id="captureInput" type="text" placeholder="Quick-capture to Obsidian Inbox..." autocomplete="off" />
+          <button type="submit" class="btn btn-primary">Capture</button>
+        </form>
+      </header>
+
+      <!-- Persistent Live Core (CCHQ Brain + Chat + Terminals + Voice + Img Dropper) -->
+      <section class="live-core-shell hidden" id="liveCoreShell">
+        <div class="core-toolbar">
+          <div class="core-subtabs">
+            <button class="btn btn-sm btn-primary" id="subLiveCoreBtn">Live Core (Brain &amp; Chat)</button>
+            <button class="btn btn-sm btn-outline" id="subRosterBtn">Roster &amp; Quotas</button>
+          </div>
+          <div class="core-actions">
+            <span class="pill pill-cyan" id="coreStatusPill">Checking Core...</span>
+            <button class="btn btn-sm btn-secondary hidden" id="bootCoreBtn">Boot Live Core</button>
+            <button class="btn btn-sm btn-outline" id="reloadCoreBtn">Reload Core</button>
+            <button class="btn btn-sm btn-outline hidden" id="stopCoreBtn">Stop Core</button>
+          </div>
+        </div>
+        <iframe id="cchqFrame" class="cchq-frame" allow="microphone; clipboard-read; clipboard-write; autoplay"></iframe>
+        <div id="coreOfflineBox" class="card hidden" style="margin:22px;max-width:560px">
+          <div class="card-title">Live Core (CCHQ) is Offline</div>
+          <div class="muted">Click below to boot the Live Core (Particle Brain, Claude/Antigravity streaming chat, terminals, image dropper, and voice line) on port 8795.</div>
+          <div><button class="btn btn-primary" id="bootCoreBigBtn">Boot Live Core Now</button></div>
+        </div>
+      </section>
+
+      <!-- Dynamic Tab Content -->
+      <section class="content-area" id="contentArea">
+        <div class="loading">Loading Command Center...</div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Theme & Modules Customizer Modal -->
+  <div class="modal-backdrop hidden" id="settingsModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Customize Theme &amp; Modules</h2>
+        <button class="btn-icon" id="closeSettingsBtn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="settings-section">
+          <h3>Studio Identity</h3>
+          <div class="form-grid">
+            <label>Studio Name <input type="text" id="cfgBrandName" /></label>
+            <label>Subtitle <input type="text" id="cfgBrandSub" /></label>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <h3>Theme Presets</h3>
+          <div class="preset-row" id="presetButtons"></div>
+        </div>
+
+        <div class="settings-section">
+          <h3>Custom Color Palette</h3>
+          <div class="color-grid">
+            <label>Background <input type="color" id="colBg" /></label>
+            <label>Surface <input type="color" id="colSurface" /></label>
+            <label>Border <input type="color" id="colBorder" /></label>
+            <label>Primary Accent <input type="color" id="colAccent" /></label>
+            <label>Secondary Accent <input type="color" id="colAccent2" /></label>
+            <label>Text <input type="color" id="colText" /></label>
+            <label>Muted Text <input type="color" id="colMuted" /></label>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <h3>Custom Tab Background (PNG / JPG)</h3>
+          <div class="muted">Applies to all tabs except Live Core. Pick an image to crop &amp; zoom before uploading.</div>
+          <div class="row" style="flex-wrap:wrap">
+            <input type="file" id="bgFileInput" accept="image/png,image/jpeg" style="flex:1;min-width:180px" />
+            <button type="button" class="btn btn-secondary btn-sm" id="uploadBgBtn">Crop &amp; Upload</button>
+            <button type="button" class="btn btn-outline btn-sm" id="clearBgBtn">Remove</button>
+          </div>
+          <div id="bgCropWrap" class="bg-crop-wrap hidden">
+            <div class="bg-crop-stage">
+              <canvas id="bgCropCanvas" class="bg-crop-canvas"></canvas>
+              <div class="bg-crop-grid" aria-hidden="true"></div>
+            </div>
+            <div class="row bg-crop-controls">
+              <button type="button" class="btn btn-outline btn-sm" id="bgZoomOutBtn" title="Zoom out">&minus;</button>
+              <input type="range" id="bgZoomRange" min="100" max="300" step="1" value="100" style="flex:1" />
+              <button type="button" class="btn btn-outline btn-sm" id="bgZoomInBtn" title="Zoom in">+</button>
+              <span class="pill" id="bgZoomVal">100%</span>
+              <button type="button" class="btn btn-outline btn-sm" id="bgCropResetBtn">Reset</button>
+            </div>
+            <div class="muted" style="font-size:11.5px">Drag image to reposition &bull; Scroll or use +/&minus; to zoom</div>
+          </div>
+          <div class="muted" id="bgStatus">No custom background set.</div>
+          <div class="form-grid">
+            <label>Overlay Dim (<span id="bgDimVal">55</span>%) <input type="range" id="bgDimRange" min="0" max="90" value="55" /></label>
+            <label>Background Blur (<span id="bgBlurVal">0</span>px) <input type="range" id="bgBlurRange" min="0" max="20" value="0" /></label>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <h3>Live Core</h3>
+          <label class="toggle-item"><input type="checkbox" id="cfgCoreAutostart" /><span>Start the Live Core when the app opens (off: only when you press Boot)</span></label>
+        </div>
+
+        <div class="settings-section">
+          <h3>Enabled Modules</h3>
+          <div class="toggle-grid" id="moduleToggles"></div>
+          <div id="addModuleBox" class="stack" style="margin-top:12px">
+            <div class="row">
+              <input type="text" id="newModuleName" placeholder="New module name" maxlength="40" />
+              <button type="button" class="btn btn-outline" id="addModuleBtn">Add module</button>
+              <button type="button" class="btn btn-outline" id="openModulesBtn">Open modules folder</button>
+            </div>
+            <div class="muted" id="addModuleStatus">Creates a starter tab you can edit, or ask your agent to build one (MODULES.md). Downloaded modules go in the modules folder.</div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-outline" id="cancelSettingsBtn">Cancel</button>
+        <button class="btn btn-primary" id="saveSettingsBtn">Save Config</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Generic Text / Handoff Preview Modal -->
+  <div class="modal-backdrop hidden" id="textModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="textModalTitle">Handoff Card</h2>
+        <button class="btn-icon" id="closeTextModalBtn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <pre id="textModalContent" class="code-block"></pre>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" id="copyTextModalBtn">Copy to Clipboard</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

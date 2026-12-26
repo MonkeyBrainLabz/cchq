@@ -1,0 +1,64 @@
+{
+  "browser": "",
+  "brand": {
+    "name": "Monkey Brain Labz",
+    "subtitle": "Command Center OS",
+    "logoUrl": "/assets/mbl-logo.jpg"
+  },
+  "theme": {
+    "preset": "mbl-ember",
+    "colors": {
+      "bg": "#0B0D10",
+      "surface": "#14181F",
+      "surfaceAlt": "#1A2029",
+      "border": "#232933",
+      "accent": "#FF6A00",
+      "accent2": "#22D3EE",
+      "text": "#F3F4F6",
+      "muted": "#9CA3AF"
+    }
+  },
+  "modules": {
+    "priorities": true,
+    "agents": true,
+    "projects": true,
+    "reviews": true,
+    "skills": true,
+    "leads": true,
+    "revenue": true,
+    "vitals": true
+  },
+  "paths": {
+    "vaultDir": "./example-vault",
+    "notesDir": "./example-notes",
+    "leadsDir": "./example-leads",
+    "skillsDir": "./skills",
+    "reviewQueueDir": "./.agent-review"
+  },
+  "agents": [],
+  "compute": [],
+  "projects": [
+    {
+      "id": "sample",
+      "name": "My First Project",
+      "status": "Active",
+      "repo": "Local",
+      "path": "",
+      "summary": "Edit config.json to list your own projects.",
+      "nextAction": "Replace this sample"
+    }
+  ],
+  "skillsRadar": {
+    "queued": [],
+    "parked": [],
+    "skipped": [],
+    "cloudGpu": []
+  },
+  "captureCategories": [
+    "Idea",
+    "Lead",
+    "Task",
+    "Personal"
+  ],
+  "services": []
+}

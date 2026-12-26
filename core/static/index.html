@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="jos-token" content="__JOS_TOKEN__">
+<meta name="jos-base" content="__JOS_BASE__">
+<title>CCHQ /OS</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%235ff2d0'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="__JOS_BASE__/static/style.css?v=__V__">
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="brand">
+      <h1><span id="brandName">CCHQ</span><small>/OS</small></h1>
+      <p>YOUR COMMAND CENTER · ONE SYSTEM</p>
+    </div>
+    <div class="switches">
+      <div class="switch" id="chanSwitch" title="Where the input box sends">
+        <button data-ch="chat" class="on"><i class="glyph">✳</i>Chat</button>
+        <button data-ch="voice"><i class="glyph">◉</i>Voice line</button>
+      </div>
+      <div class="switch eng" id="engSwitch" title="Active chat engine"></div>
+      <button type="button" class="eng-add" id="engAdd" title="Add or remove agents">+ / −</button>
+      <div class="mdd" id="modelDD">
+        <button type="button" class="mdd-btn" id="modelBtn" aria-haspopup="listbox" aria-expanded="false" title="Switch model">
+          <i class="mdd-dot"></i><span id="modelName">Model</span><i class="mdd-caret">⌄</i>
+        </button>
+        <div class="mdd-menu" id="modelMenu" role="listbox" hidden></div>
+      </div>
+    </div>
+    <div class="clock">
+      <div id="clk">--:--<small>:--</small></div>
+      <p id="date">---</p>
+    </div>
+  </header>
+
+  <aside class="left">
+    <div class="sec"><h2>System vitals</h2><em>vault data</em><hr></div>
+
+    <div class="card" id="statCard" hidden>
+      <div class="lab"><i class="dot o"></i><span id="statName">Stat</span><span class="r" id="statSub"></span></div>
+      <div class="big" id="statNum">—</div>
+    </div>
+
+    <div class="card">
+      <div class="lab"><i class="dot v"></i>Vault activity<span class="r" id="actSub">notes · 14d</span></div>
+      <div class="big" id="actNum">—</div>
+      <svg class="spark" id="spAct" viewBox="0 0 300 40" preserveAspectRatio="none"></svg>
+    </div>
+
+    <div class="card">
+      <div class="lab"><i class="dot t"></i>Memory<span class="r" id="memSub">— GB free</span></div>
+      <div class="big" id="memNum">—</div>
+      <div class="meter"><b id="memBar"></b></div>
+    </div>
+
+    <div class="usage brk" id="usageCard">
+      <div class="lab o" id="useLab">Claude · weekly usage</div>
+      <div class="ubig"><span id="useNum">—</span><small>% used</small></div>
+      <div class="ubar"><b id="useBar"></b><i id="useMark"></i></div>
+      <div class="ticks"><span>0</span><span>25</span><span>50</span><span>75</span><span>100</span></div>
+      <div class="usub" id="use5">5-hour window: —</div>
+    </div>
+
+    <div class="sec"><h2>Directives</h2><em id="dirSub">top.3</em><hr></div>
+    <ol class="directives" id="directives"><li class="muted">Loading…</li></ol>
+  </aside>
+
+  <main>
+    <div class="strip" id="strip">
+      <span><i class="dot t live"></i>Core · <b id="sCore">idle</b></span>
+      <span>Vault · <b>connected</b></span>
+      <span>Chat · <b id="sChat">off</b></span>
+      <span>Voice · <b id="sVoice">off</b></span>
+    </div>
+    <div class="stage">
+      <div class="floor"></div>
+      <canvas id="orb"></canvas>
+      <div class="core-label">
+        <div class="title" id="coreTitle">CLAUDE</div>
+        <div class="subtitle" id="coreSub">No agent yet</div>
+      </div>
+    </div>
+    <div class="states" id="states">
+      <button data-s="idle">Idle</button>
+      <button data-s="listening">Listening</button>
+      <button data-s="working">Working</button>
+      <button data-s="speaking">Speaking</button>
+      <button data-s="error">Error</button>
+      <button data-s="auto" class="on">Auto</button>
+    </div>
+    <div class="caption" id="caption">Ready · idle</div>
+    <div class="foot-meta"><span>OS v1</span><span>Connected vault</span><span>Shared agent memory</span></div>
+    <div id="addonStage"></div>
+  </main>
+
+  <aside class="right">
+    <div class="sec"><h2>Skills</h2><em>quick access</em><hr></div>
+    <div class="skills" id="skills"></div>
+    <button class="browse" id="browseBtn"><span>Browse all skills</span><b id="skillCount">—</b></button>
+    <div class="skill-list" id="skillList" hidden></div>
+
+    <div class="sec voice-sec"><h2>Voice</h2><em id="voiceHint">start live call</em><hr>
+      <button class="callbtn" id="callBtn" title="Start or end the voice line"><i></i><i></i><i></i></button>
+    </div>
+    <div class="voice-card" id="voiceCard">
+      <div class="vrow"><span class="lab">Status</span><b id="vStatus">off</b></div>
+      <div class="vrow"><span class="lab">Talk</span><b id="vTalk">—</b></div>
+      <div class="vrow"><span class="lab">Engine</span>
+        <div class="veng" id="vEngSwitch" title="Voice line engine">
+          <button type="button" data-veng="claude" class="on">Claude</button>
+          <button type="button" data-veng="antigravity">✦ Agy</button>
+        </div>
+      </div>
+      <canvas id="wave" width="300" height="56"></canvas>
+      <div class="vnote" id="vNote">Starts the same voice line as "Talk to your agent": hold the key and speak, or type to it with the Voice line switch.</div>
+    </div>
+
+    <div class="sec"><h2>Add-ons</h2><em id="addonSub">loading</em><hr></div>
+    <div id="addons"></div>
+
+    <div class="sec"><h2>Activity</h2><em>tools</em><hr></div>
+    <ul class="ticker" id="ticker"><li class="muted">No tool calls yet</li></ul>
+  </aside>
+
+  <footer>
+    <button class="drawer-btn" id="drawerBtn">⌘ Transcript <b id="entryCount">0</b> <span class="caret">⌃</span></button>
+    <form id="composer" autocomplete="off">
+      <span class="target" id="target">CHAT</span>
+      <button type="button" class="ghost clip" id="attachBtn" title="Attach images (or paste / drop them anywhere)">＋ img</button>
+      <input type="file" id="fileIn" accept="image/*" multiple hidden>
+      <div class="chips" id="chips"></div>
+      <input id="input" placeholder="Write a message…  (Enter to send)" maxlength="8000">
+      <button type="submit" class="send">Send</button>
+      <button type="button" class="ghost" id="stopBtn" title="Stop the current chat reply">Stop</button>
+      <button type="button" class="ghost" id="newBtn" title="Start a fresh chat session">New</button>
+      <button type="button" class="ghost" id="clearBtn" title="Wipe the on-screen transcript only; the chat session keeps its context">Clear</button>
+    </form>
+  </footer>
+
+  <section id="drawer" class="closed">
+    <div class="feed" id="feed"><div class="empty">The conversation lands here: chat and voice, one feed.</div></div>
+    <div id="askbox"></div>
+  </section>
+  <div id="dropzone">Drop images to send</div>
+  <div id="toast"></div>
+</div>
+<dialog id="engDialog">
+  <form id="engForm" method="dialog" autocomplete="off">
+    <h3>Your agents</h3>
+    <div id="engList"></div>
+    <h3>Add one</h3>
+    <label>Provider<select id="engProvider"></select></label>
+    <div id="engApi">
+    <label>Name on the button<input id="engLabel" maxlength="30"></label>
+    <label>Address<input id="engUrl" placeholder="https://.../v1/chat/completions"></label>
+    <label>Model<input id="engModel" list="engModels" placeholder="pick from the list, or type the full name"><datalist id="engModels"></datalist></label>
+    <label>API key<input id="engKey" type="password" placeholder="leave empty for a model on this PC"></label>
+    <p>The key is saved on this PC, in your user folder, and sent only to the address above. API use is usually billed by the provider.</p>
+    <p id="engWarn" hidden></p>
+    </div>
+    <div class="eng-actions"><button type="button" id="engCancel">Close</button><button type="submit">Add</button></div>
+  </form>
+</dialog>
+<script src="__JOS_BASE__/static/orb.js?v=__V__"></script>
+<script src="__JOS_BASE__/static/app.js?v=__V__"></script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+{
+  "port": 8795,
+  "chat_autostart": false,
+  "show_personal": false,
+  "quick_actions": [
+    {
+      "label": "Plan Today",
+      "prompt": "Plan today: read Active Priorities and yesterday's daily note, then give me the three best moves."
+    }
+  ]
+}

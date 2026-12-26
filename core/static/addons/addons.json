@@ -1,0 +1,9 @@
+[
+  {
+    "id": "ytmusic",
+    "name": "YT Music",
+    "entry": "/static/addons/ytmusic/addon.js",
+    "css": "/static/addons/ytmusic/addon.css",
+    "enabled": true
+  }
+]

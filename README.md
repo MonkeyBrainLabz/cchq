@@ -1,0 +1,56 @@
+# Monkey Brain Labz — Command Center OS (v1)
+
+Local-first personal & multi-agent operations hub for Windows. The dashboard needs **only Python 3** (stdlib + vanilla HTML/CSS/JS); chat, voice and music are optional extras. Reads directly from your existing plain Markdown files and Obsidian vault so there is zero double-entry.
+
+## Features
+- **Customizable Theme Engine:** Defaults to *MBL Ember* (Obsidian + Fiery Orange), with 5 built-in presets + full custom color pickers and studio branding saved to `config.json`.
+- **Add your own modules:** drop a folder into `user-modules/` to get a new tab. See [MODULES.md](MODULES.md).
+- **Modular / Toggleable Tabs:** Turn any module on or off (`Priorities`, `Agents & Quotas`, `Projects & Handoffs`, `Peer Review Queue`, `Skills & Cloud GPU`, `Leads & Docs`, `Revenue Tracker` (the example module), `OS Vitals & Safe Cleanup`).
+- **Quick-Capture Inbox:** Append timestamped ideas/leads straight into your Obsidian `00 - Inbox/` Markdown file from desktop or phone (via Tailscale).
+- **1-Click Handoff Card Generator:** Export a tight context summary of any project for any AI agent.
+- **OS Vitals & Read-Only Safe Cleanup:** Live CPU, RAM, NVIDIA GPU VRAM/temp, disk space, local bot status lights, and strictly read-only cache scanning.
+- **Optional skills (`skills/`):** nothing is installed until you press **Add** in the Skills tab. `tdd`, `diagnosing-bugs`, `security-audit`, `ui-ux-pro-max`, `art-cutout-ink`, `sprite-walk-cycle`, `obsidian-vault-setup`, `multi-agent-handoff`, `multi-agent-peer-review`. Who made each and its license: [skills/CREDITS.md](skills/CREDITS.md).
+
+## Quick Start
+```bash
+# 1. Copy example config (edit paths if needed)
+cp config.example.json config.json
+
+# 2. Launch locally (binds strictly to 127.0.0.1:8765)
+python server.py
+```
+Open **http://127.0.0.1:8765** in any browser. The desktop app (`desktop.py`) uses the one named in `config.json` `"browser"`: `chrome`, `edge`, `brave`, `ego`, a path to another Chromium browser, or empty for your default.
+
+### Optional extras
+- **Chat (Claude Code) and Antigravity:** `python -m venv core/.venv`, then `core/.venv/Scripts/pip install -r core/requirements.txt`. **The chat agent runs with permission checks off**, so it can change anything on your computer without asking. It stays off until you use it.
+- **Voice:** install [backtalk](https://github.com/jaredrhod/backtalk) (a separate AGPL project) and set `backtalk_dir` in `core/cchq.local.json`.
+- **YouTube Music panel:** see [core/README.md](core/README.md).
+
+## Phone access (private, over Tailscale)
+1. Install Tailscale on the PC and the phone, log in with the same account.
+2. On the PC run `./run-phone.ps1` (or `python server.py --host <tailscale-ip>`). It prints a private login link: `http://<tailscale-ip>:8765/?t=<token>`.
+3. Open that link once on the phone. The server swaps it for an HttpOnly, SameSite=Strict session cookie and redirects to `/`. The secret is never embedded in any page.
+4. The token is stored outside the repo at `%LOCALAPPDATA%\MBLCommandCenter\token.txt` so the phone stays logged in across restarts. Delete that file to revoke every device.
+
+In this mode every request (HTML, JS, API) needs the session; Host must be a loopback or Tailscale (`100.64.0.0/10`) IP literal.
+
+## Security Defaults
+- Strictly binds to `127.0.0.1` by default + validates `Host` header (IP literals only, never `100.*` names).
+- Every POST needs `Content-Type: application/json`, a same-origin `Origin`, and the session token (header or cookie).
+- `paths` in `config.json` can't be changed from the browser.
+- Tests: `python -m unittest tests.test_security` (ephemeral ports + temp dirs, never touches real data).
+- Personal `config.json` and `revenue.json` are gitignored so local paths and financial data never leak into public repos.
+- All PC cleanup scans are strictly read-only.
+
+*Built by [MonkeyBrainLabz](https://github.com/MonkeyBrainLabz) • `(agy)`*
+
+### Voices (open source)
+
+- **[Kokoro](https://github.com/hexgrad/kokoro)** (Apache 2.0) is what backtalk speaks with out of the box: free, local, offline, about 60 voices. Set `voice` in `backtalk.json`. Get it only from [GitHub](https://github.com/hexgrad/kokoro) or [Hugging Face](https://huggingface.co/hexgrad/Kokoro-82M): its authors warn that look-alike "Kokoro TTS" websites are likely scams.
+- **[VoiceStudio](https://github.com/debpalash/VoiceStudio)** (AGPL app) is for designing and cloning voices and rendering audio. It is **not** a backtalk voice engine: it doesn't plug into the voice line. Its default model is non-commercial and wants a decent GPU, so read its terms first.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The Monkey Brain Labz name and logo (`static/assets/`) are not covered: swap in your own.
+
+**Make it yours:** ask your agent for what you want. [AGENTS.md](AGENTS.md) tells it where things go.

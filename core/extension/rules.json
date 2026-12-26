@@ -1,0 +1,15 @@
+[
+  {
+    "id": 1,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "responseHeaders": [{ "header": "x-frame-options", "operation": "remove" }]
+    },
+    "condition": {
+      "requestDomains": ["music.youtube.com"],
+      "initiatorDomains": ["127.0.0.1", "localhost", "music.youtube.com"],
+      "resourceTypes": ["sub_frame"]
+    }
+  }
+]

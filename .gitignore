@@ -1,0 +1,35 @@
+config.json
+revenue.json
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+Thumbs.db
+.app-profile/
+dist/
+build/
+*.spec
+core/logs/
+core/chrome-profile/
+core/__pycache__/
+core/tools/.venv/
+cutover-result.txt
+*.bak
+restart-result.*
+cutover-result.*
+core/extension/_metadata/
+core/static/addons/ytmusic/cmd.json
+flaky-logs/
+core/secrets/
+
+# yours, never published
+user-modules/
+/dash.py
+*.local.json
+inbox/
+.agent-review/
+example-vault/00 - Inbox/
+!MBLCommandCenter.spec
+# skills added from the Skills tab
+/.claude/skills/
+/.agents/
