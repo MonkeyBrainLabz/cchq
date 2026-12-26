@@ -244,8 +244,10 @@
     loadModels();
   }
   $('engProvider').addEventListener('change', fillProvider);
-  $('engAdd').addEventListener('click', () => { $('engForm').reset(); fillProvider(); $('engDialog').showModal(); });
+  $('engAdd').addEventListener('click', () => { $('engForm').reset(); engSay(''); fillProvider(); $('engDialog').showModal(); });
   $('engCancel').addEventListener('click', () => $('engDialog').close());
+  // a toast draws underneath an open dialog, so the form reports its own errors
+  function engSay(msg) { $('engMsg').textContent = msg || ''; $('engMsg').hidden = !msg; }
   function renderEngList() {
     $('engList').innerHTML = (S.builtins || []).map((id) => `<div class="eng-row"><span>${BUILTIN[id]}</span><button type="button" data-builtin="${id}">Remove</button></div>`).join('') + (S.custom || []).map((c) => `<div class="eng-row"><span>${esc(c.label)}</span>` + (c.removable
       ? `<button type="button" data-rm="${esc(c.id)}">Remove</button>`
@@ -254,16 +256,19 @@
   }
   $('engList').addEventListener('click', (ev) => {
     const id = ev.target.dataset.rm, builtin = ev.target.dataset.builtin;
-    if (builtin) post(BASE + '/api/engines', { action: 'remove', builtin }).then((r) => r.error && toast(r.error, 1));
-    if (id && confirm('Remove this agent and its saved key from this PC?')) post(BASE + '/api/engines', { action: 'remove', id }).then((r) => r.error && toast(r.error, 1));
+    if (builtin) post(BASE + '/api/engines', { action: 'remove', builtin }).then((r) => engSay(r.error));
+    if (id && confirm('Remove this agent and its saved key from this PC?')) post(BASE + '/api/engines', { action: 'remove', id }).then((r) => engSay(r.error));
   });
   $('engForm').addEventListener('submit', (ev) => {
     ev.preventDefault();
     const picked = PROVIDERS[$('engProvider').value][1];
     const own = picked.startsWith('builtin:') ? { action: 'add', builtin: picked.slice(8) } : null;
+    const btn = $('engForm').querySelector('[type=submit]');
+    btn.disabled = true; btn.textContent = 'Adding…'; engSay('');
     post(BASE + '/api/engines', own || { action: 'add', label: $('engLabel').value, url: $('engUrl').value, model: $('engModel').value, key: $('engKey').value })
       .then((r) => {
-        if (r.error) return toast(r.error, 1);
+        btn.disabled = false; btn.textContent = 'Add';
+        if (r.error) return engSay(r.error);
         $('engKey').value = ''; $('engDialog').close(); toast('Added. Pick it at the top.');
       });
   });

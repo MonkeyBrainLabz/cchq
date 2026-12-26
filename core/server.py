@@ -1944,7 +1944,7 @@ async def api_engine(request):
 
 
 async def api_engines(request):
-    """Add or remove an API engine. The command center refuses this route for phone / remote connections."""
+    """Add or remove an API engine. For phone / remote connections the command center requires the PIN."""
     global ENGINES
     bad = guard(request)
     if bad:
