@@ -371,7 +371,7 @@ class TerminalTests(unittest.TestCase):
     def _unlock(self):
         """Set a PIN if none is set, then unlock; stores the unlock cookie for later requests."""
         if cc._pin_record() is None:
-            st, raw = self._r(self.srv, "POST", "/api/term/setpin", {"pin": "123456"})
+            st, raw = self._r(self.srv, "POST", "/api/term/setpin", {"pin": "123456", "code": cc.pin_setup_code()})
         else:
             st, raw = self._r(self.srv, "POST", "/api/term/unlock", {"pin": "123456"})
         self.assertEqual(st, 200, raw)
@@ -464,16 +464,16 @@ class TerminalTests(unittest.TestCase):
             self.assertTrue(json.loads(raw)["locked"], p)
         # bad PIN formats rejected
         for bad in ("123", "1234567890123", "12ab56", "", None, 123456):
-            st, _ = self._r(self.srv, "POST", "/api/term/setpin", {"pin": bad})
+            st, _ = self._r(self.srv, "POST", "/api/term/setpin", {"pin": bad, "code": cc.pin_setup_code()})
             self.assertEqual(st, 400, repr(bad))
-        st, _ = self._r(self.srv, "POST", "/api/term/setpin", {"pin": "246810"})
+        st, _ = self._r(self.srv, "POST", "/api/term/setpin", {"pin": "246810", "code": cc.pin_setup_code()})
         self.assertEqual(st, 200)
         self.term_cookie = self._grab_cookie()
         stored = cc._term_pin_path().read_text(encoding="utf-8")
         self.assertNotIn("246810", stored)          # only a salted hash on disk
         self.assertIn("hash", stored)
         # PIN can't be re-set by someone who is already logged in
-        st, _ = self._r(self.srv, "POST", "/api/term/setpin", {"pin": "999999"}, cookie=False)
+        st, _ = self._r(self.srv, "POST", "/api/term/setpin", {"pin": "999999", "code": cc.pin_setup_code()}, cookie=False)
         self.assertEqual(st, 409)
         # the unlock cookie is HttpOnly + SameSite=Strict + path-scoped
         hdr = [v for k, v in self.last_headers if k.lower() == "set-cookie"]
@@ -483,7 +483,7 @@ class TerminalTests(unittest.TestCase):
         self.assertEqual(st, 403)
 
     def test_pin_cookie_flags_and_lock_unlock_cycle(self) -> None:
-        st, _ = self._r(self.srv, "POST", "/api/term/setpin", {"pin": "246810"})
+        st, _ = self._r(self.srv, "POST", "/api/term/setpin", {"pin": "246810", "code": cc.pin_setup_code()})
         ck = [v for k, v in self.last_headers if k.lower() == "set-cookie"][0]
         self.assertIn("HttpOnly", ck)
         self.assertIn("SameSite=Strict", ck)
@@ -533,7 +533,7 @@ class TerminalTests(unittest.TestCase):
         self.assertFalse(cc._pin_matches("123456"))
 
     def test_pin_routes_are_remote_only(self) -> None:
-        st, _ = self._r(self.loop, "POST", "/api/term/setpin", {"pin": "123456"})
+        st, _ = self._r(self.loop, "POST", "/api/term/setpin", {"pin": "123456", "code": cc.pin_setup_code()})
         self.assertEqual(st, 403)
         self.assertIsNone(cc._pin_record())
 
@@ -589,7 +589,7 @@ class TerminalTests(unittest.TestCase):
     def test_r1_b3_no_terminal_switch_keeps_pin_routes_but_blocks_runner(self) -> None:
         st, _ = self._r(self.off, "GET", "/api/term/state")
         self.assertEqual(st, 200)
-        st, raw = self._r(self.off, "POST", "/api/term/setpin", {"pin": "123456"})
+        st, raw = self._r(self.off, "POST", "/api/term/setpin", {"pin": "123456", "code": cc.pin_setup_code()})
         self.assertEqual(st, 200, raw)
         cookie = self._grab_cookie()
         self.assertTrue(cookie)
@@ -694,6 +694,45 @@ class HttpsNameTests(unittest.TestCase):
             self.assertEqual(r.status != 403, ok, origin)
 
 
+class AuditFixTests(unittest.TestCase):
+    """Regressions for the 2026 security audit."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.orig = cc.TERM_PIN_PATH
+        cc.TERM_PIN_PATH = self.tmp / "pin.json"
+        self.srv = cc.CommandCenterServer(("127.0.0.1", 0), cc.CommandCenterHandler, auth_token="t")
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def tearDown(self) -> None:
+        self.srv.shutdown(); self.srv.server_close()
+        cc.TERM_PIN_PATH = self.orig
+        cc.TERM_UNLOCKED.clear()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_first_pin_needs_the_code_from_the_pc(self) -> None:
+        for code in (None, "", "00000000"):
+            st = cc.term_pin_route("/api/term/setpin", {"pin": "123456", "code": code}, "")[0]
+            self.assertEqual(st, 403, code)
+        self.assertEqual(cc.term_pin_route("/api/term/setpin", {"pin": "123456", "code": cc.pin_setup_code()}, "")[0], 200)
+
+    def test_unc_and_drive_paths_are_refused(self) -> None:
+        for p in ("/%5C%5Cattacker%5Cshare%5Cx", "/C:/Windows/win.ini", "/..%5Cserver.py"):
+            c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port, timeout=10)
+            c.request("GET", p)
+            r = c.getresponse(); r.read(); c.close()
+            self.assertEqual(r.status, 404, p)
+
+    def test_deleting_the_token_file_revokes(self) -> None:
+        f = self.tmp / "token.txt"
+        f.write_text("a" * 40, encoding="utf-8")
+        handler = cc.CommandCenterHandler.__new__(cc.CommandCenterHandler)
+        handler.server = mock.Mock(auth_token="a" * 40, token_file=f)
+        self.assertTrue(handler._token_ok("a" * 40))
+        f.unlink()
+        self.assertFalse(handler._token_ok("a" * 40))
+
+
 class FakeCore(BaseHTTPRequestHandler):
     """Stand-in for the CCHQ engine behind /core."""
     seen: list = []
@@ -767,7 +806,7 @@ class CoreProxyTests(unittest.TestCase):
         return out
 
     def _unlock_remote(self):
-        st, _, hd = self._r(self.remote, "POST", "/api/term/setpin", {"pin": "123456"}, {"X-MBL-Token": self.token})
+        st, _, hd = self._r(self.remote, "POST", "/api/term/setpin", {"pin": "123456", "code": cc.pin_setup_code()}, {"X-MBL-Token": self.token})
         self.assertEqual(st, 200)
         self.cookie = hd["Set-Cookie"].split(";", 1)[0]
 
@@ -856,7 +895,7 @@ class CoreProxyTests(unittest.TestCase):
         threading.Thread(target=noterm.serve_forever, daemon=True).start()
         try:
             h = {"X-MBL-Token": self.token}
-            st, _, hd = self._r(noterm, "POST", "/api/term/setpin", {"pin": "123456"}, h)
+            st, _, hd = self._r(noterm, "POST", "/api/term/setpin", {"pin": "123456", "code": cc.pin_setup_code()}, h)
             self.assertEqual(st, 200)
             ck = hd["Set-Cookie"].split(";", 1)[0]
             st, data, _ = self._r(noterm, "GET", "/core/", headers={**h, "Cookie": ck})

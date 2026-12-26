@@ -404,6 +404,7 @@ function renderPinScreen(area, mode, onDone) {
         : "Enter your PIN to open this tab (Live Core and terminal share it). It re-locks after 15 idle minutes."}</div>
       <form id="pinForm" class="stack">
         <input type="password" id="pinA" inputmode="numeric" pattern="[0-9]*" maxlength="12" autocomplete="off" placeholder="${setup ? "New PIN" : "PIN"}" required />
+        ${setup ? '<div class="muted">One-time setup code: open %LOCALAPPDATA%\\MBLCommandCenter\\pin-setup-code.txt on the PC.</div><input type="text" id="pinCode" autocomplete="off" autocapitalize="off" maxlength="16" placeholder="Setup code from the PC" required />' : ""}
         ${setup ? '<input type="password" id="pinB" inputmode="numeric" pattern="[0-9]*" maxlength="12" autocomplete="off" placeholder="Repeat PIN" required />' : ""}
         <button type="submit" class="btn btn-primary">${setup ? "Set PIN and open terminal" : "Unlock"}</button>
         <div class="muted" id="pinMsg"></div>
@@ -414,7 +415,7 @@ function renderPinScreen(area, mode, onDone) {
     const msg = $("#pinMsg");
     const a = $("#pinA").value;
     if (setup && a !== $("#pinB").value) { msg.textContent = "PINs don't match."; return; }
-    const res = await apiPost(setup ? "/api/term/setpin" : "/api/term/unlock", { pin: a });
+    const res = await apiPost(setup ? "/api/term/setpin" : "/api/term/unlock", { pin: a, code: setup ? $("#pinCode").value.trim() : undefined });
     if (res.ok) return onDone ? onDone() : renderTerminalBody(area);
     msg.textContent = res.error || "Could not unlock";
     $("#pinA").value = "";
@@ -752,12 +753,13 @@ async function renderAgents(area) {
   `).join("");
 
   const compHtml = compute.map((c) => {
-    const pct = c.total ? Math.round((c.used / c.total) * 100) : 0;
+    const used = Number(c.used) || 0, total = Number(c.total) || 0;
+    const pct = total ? Math.round((used / total) * 100) : 0;
     return `
       <div class="card">
         <div class="row">
           <div class="card-title">${escapeHtml(c.name)}</div>
-          <span class="pill pill-cyan">${c.used} / ${c.total} ${escapeHtml(c.unit)}</span>
+          <span class="pill pill-cyan">${used} / ${total} ${escapeHtml(c.unit)}</span>
         </div>
         <div class="meter-bar"><div class="meter-fill" style="width:${pct}%"></div></div>
       </div>

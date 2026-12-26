@@ -9,7 +9,8 @@ Local-first personal & multi-agent operations hub for Windows. The dashboard nee
 - **Quick-Capture Inbox:** Append timestamped ideas/leads straight into your Obsidian `00 - Inbox/` Markdown file from desktop or phone (via Tailscale).
 - **1-Click Handoff Card Generator:** Export a tight context summary of any project for any AI agent.
 - **OS Vitals & Read-Only Safe Cleanup:** Live CPU, RAM, NVIDIA GPU VRAM/temp, disk space, local bot status lights, and strictly read-only cache scanning.
-- **Optional skills (`skills/`):** nothing is installed until you press **Add** in the Skills tab. `tdd`, `diagnosing-bugs`, `security-audit`, `ui-ux-pro-max`, `art-cutout-ink`, `sprite-walk-cycle`, `obsidian-vault-setup`, `multi-agent-handoff`, `multi-agent-peer-review`. Who made each and its license: [skills/CREDITS.md](skills/CREDITS.md).
+- **Optional skills (`skills/`):** nothing is installed until you press **Add** in the Skills tab. `tdd`, `diagnosing-bugs`, `ui-ux-pro-max`, `art-cutout-ink`, `sprite-walk-cycle`, `obsidian-vault-setup`, `multi-agent-handoff`, `multi-agent-peer-review`. Who made each and its license: [skills/CREDITS.md](skills/CREDITS.md).
+- **Recommended, not included:** Cloudflare's [security-audit-skill](https://github.com/cloudflare/security-audit-skill). Get it from them. Don't run it on code you don't trust outside a sandbox.
 
 ## Quick Start
 ```bash

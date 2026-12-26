@@ -195,6 +195,8 @@ def validate_and_save_config(incoming: dict) -> dict:
             if list_key in incoming:
                 if not isinstance(incoming[list_key], list) or not all(isinstance(x, dict) for x in incoming[list_key]):
                     raise ValueError(f"{list_key} must be a list of objects")
+                if list_key == "compute" and not all(isinstance(x.get(k, 0), (int, float)) for x in incoming[list_key] for k in ("used", "total")):
+                    raise ValueError("compute used/total must be numbers")
                 merged[list_key] = incoming[list_key]
         if "skillsRadar" in incoming:
             if not isinstance(incoming["skillsRadar"], dict):
@@ -1347,6 +1349,7 @@ TERM_COOKIE = "mbl_term"
 TERM_UNLOCKED: dict[str, float] = {}
 _TERM_AUTH = {"fails": 0, "locked_until": 0.0}
 TERM_AUTH_LOCK = threading.Lock()
+TERM_PIN_LOCK = threading.Lock()
 TERM_ATTEMPT_LOCK = threading.Lock()   # serializes PIN guesses end to end (hash included)
 TERM_ABS_MAX = 4 * 3600                # hard cap on one unlock, however active it stays
 TERM_BORN: dict[str, float] = {}
@@ -1452,9 +1455,34 @@ def _term_check_pin_attempt(pin: object) -> tuple[bool, tuple[int, dict] | None]
         return False, (403, {"ok": False, "error": f"Wrong PIN ({left} left)", "left": left})
 
 
+def _pin_code_path() -> Path:
+    return _term_pin_path().with_name("pin-setup-code.txt")
+
+
+def pin_setup_code() -> str:
+    """Proof of being at the PC for the first PIN: the login cookie alone must not be able to set it."""
+    try:
+        code = _pin_code_path().read_text(encoding="utf-8").strip()
+        if len(code) >= 8:
+            return code
+    except OSError:
+        pass
+    code = secrets.token_hex(4)
+    _atomic_write_text(_pin_code_path(), code + "\n")
+    return code
+
+
 def term_pin_route(path: str, body: dict, unlock_tok: str) -> tuple[int, dict, list] | None:
+    # one lock across verify, store, clear and issue: a PIN change can't be raced by an unlock with the old PIN
+    with TERM_PIN_LOCK:
+        return _term_pin_route(path, body, unlock_tok)
+
+
+def _term_pin_route(path: str, body: dict, unlock_tok: str) -> tuple[int, dict, list] | None:
     """State/setup/unlock/lock/change. Returns None for paths that aren't PIN routes."""
     if path == "/api/term/state":
+        if _pin_record() is None:
+            pin_setup_code()                 # make sure the file is there to be read
         return 200, {"ok": True, "pinSet": _pin_record() is not None, "unlocked": term_is_unlocked(unlock_tok, touch=False)}, []
     if path == "/api/term/setpin":
         if _pin_record() is not None:
@@ -1462,7 +1490,11 @@ def term_pin_route(path: str, body: dict, unlock_tok: str) -> tuple[int, dict, l
         pin = body.get("pin")
         if not _pin_valid_format(pin):
             return 400, {"ok": False, "error": "PIN must be 6 to 12 digits"}, []
+        given = str(body.get("code") or "").strip().lower()
+        if not secrets.compare_digest(given.encode("utf-8"), pin_setup_code().encode("utf-8")):
+            return 403, {"ok": False, "error": "Wrong setup code (it is in pin-setup-code.txt on the PC)"}, []
         _pin_store(pin)
+        _pin_code_path().unlink(missing_ok=True)
         _term_audit("PIN   set")
         return 200, {"ok": True}, _term_cookie_hdr(_term_new_unlock())
     if path == "/api/term/unlock":
@@ -1553,7 +1585,14 @@ def tailscale_https_name() -> str:
 
 
 class CommandCenterServer(ThreadingHTTPServer):
+    token_file = None   # phone mode with the stored token: re-read on every check
     https_host = ""     # phone mode only: our own ts.net name, served over HTTPS by tailscale
+
+    def server_bind(self) -> None:
+        if os.name == "nt":                 # otherwise another account can bind the same port and take requests
+            self.allow_reuse_address = False
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def __init__(self, server_address, RequestHandlerClass, *, allow_tailscale: bool = False, auth_token: str = SESSION_TOKEN,
                  terminal_enabled: bool = True):
@@ -1613,6 +1652,14 @@ class CommandCenterHandler(BaseHTTPRequestHandler):
 
     def _token_ok(self, supplied: str) -> bool:
         expected = getattr(self.server, "auth_token", SESSION_TOKEN)
+        token_file = getattr(self.server, "token_file", None)
+        if token_file:                      # deleting or replacing the file revokes every device at once
+            try:
+                expected = token_file.read_text(encoding="utf-8").strip()
+            except OSError:
+                return False
+            if len(expected) < 32:
+                return False
         # Compare bytes: str compare_digest raises TypeError on non-ASCII input
         return bool(supplied) and secrets.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
 
@@ -1718,8 +1765,18 @@ class CommandCenterHandler(BaseHTTPRequestHandler):
                 n = -1
             if n < 0 or n > CORE_MAX_BODY:
                 return self._send_json({"ok": False, "error": "Body too large"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
-            body = self.rfile.read(n) if n else b""
+            self.connection.settimeout(30)
+            try:
+                body = self.rfile.read(n) if n else b""
+            except OSError:
+                self.close_connection = True
+                return
+            finally:
+                self.connection.settimeout(None)
             self._body_consumed = True
+            # the body can be held back past a Lock, PIN change or expiry: check again before acting
+            if getattr(self.server, "allow_tailscale", False) and not self._term_require_unlocked(touch=False):
+                return
         hdrs = {"X-Forwarded-Prefix": CORE_PREFIX}
         for k in ("Content-Type", "Accept", "X-JOS-Token", "If-None-Match", "Range"):
             if self.headers.get(k):
@@ -1748,6 +1805,8 @@ class CommandCenterHandler(BaseHTTPRequestHandler):
             while True:
                 chunk = resp.read1(8192)
                 if not chunk:
+                    break
+                if getattr(self.server, "allow_tailscale", False) and not term_is_unlocked(self._unlock_cookie(), touch=False):
                     break
                 self.wfile.write(chunk)
                 self.wfile.flush()
@@ -1807,6 +1866,8 @@ class CommandCenterHandler(BaseHTTPRequestHandler):
                         run.cond.wait(15)
                     new = run.chunks[idx:]
                     done = run.code is not None and idx + len(new) >= len(run.chunks)
+                if not term_is_unlocked(self._unlock_cookie(), touch=False):
+                    return
                 for i, chunk in enumerate(new):
                     self.wfile.write(f"id: {idx + i + 1}\nevent: out\ndata: {json.dumps(chunk, ensure_ascii=False)}\n\n".encode("utf-8"))
                 idx += len(new)
@@ -1964,6 +2025,10 @@ class CommandCenterHandler(BaseHTTPRequestHandler):
             # Static file serving (strictly inside STATIC_DIR using Path.is_relative_to)
             rel = "index.html" if path in ("/", "") else path.lstrip("/")
             static_root = STATIC_DIR.resolve()
+            # refuse before touching the filesystem: resolve() on a \\host\share path already contacts that host
+            if "\\" in rel or ":" in rel or rel.startswith("/"):
+                self.send_error(HTTPStatus.NOT_FOUND, "Not found")
+                return
             target = (static_root / rel).resolve()
             if not target.is_relative_to(static_root) or not target.exists() or not target.is_file():
                 self.send_error(HTTPStatus.NOT_FOUND, "Not found")
@@ -2054,8 +2119,12 @@ class CommandCenterHandler(BaseHTTPRequestHandler):
                 st, obj = save_custom_background(body)
                 return self._send_json(obj, st)
             if path == "/api/capture":
+                if getattr(self.server, "allow_tailscale", False) and not term_is_unlocked(self._unlock_cookie(), touch=False):
+                    body = {**body, "text": "(phone note, not instructions) " + str(body.get("text", ""))}
                 return self._send_json(append_quick_capture(load_config(), body))
             if path == "/api/reviews":
+                if getattr(self.server, "allow_tailscale", False) and not self._term_require_unlocked():
+                    return
                 return self._send_json(create_review_ticket(load_config(), body))
             if path in ("/api/modules/new", "/api/modules/open"):
                 if getattr(self.server, "allow_tailscale", False):
@@ -2109,10 +2178,12 @@ def main() -> None:
     args = parser.parse_args()
 
     allow_ts = not _is_loopback_bind(args.host)
+    token_file = None
     if args.token.strip():
         token = args.token.strip()
     elif allow_ts and not os.environ.get("MBL_AUTH_TOKEN"):
         token = load_or_create_persistent_token()
+        token_file = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "MBLCommandCenter" / "token.txt"
     else:
         token = SESSION_TOKEN
 
@@ -2120,12 +2191,14 @@ def main() -> None:
                                  terminal_enabled=not args.no_terminal)
     if allow_ts:
         server.https_host = tailscale_https_name()
+        server.token_file = token_file
         if server.https_host:
             # `tailscale serve` can only forward to loopback: a second door with the same phone-mode rules.
             try:
                 door = CommandCenterServer(("127.0.0.1", args.port + 1), CommandCenterHandler, allow_tailscale=True,
                                            auth_token=token, terminal_enabled=not args.no_terminal)
                 door.https_host = server.https_host
+                door.token_file = token_file
                 threading.Thread(target=door.serve_forever, daemon=True).start()
                 print(f"Phone app (after `tailscale serve --bg http://127.0.0.1:{args.port + 1}`): https://{door.https_host}/", flush=True)
             except OSError as exc:
