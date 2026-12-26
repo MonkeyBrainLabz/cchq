@@ -316,7 +316,7 @@ main.addon-on .stage,main.addon-on .states,main.addon-on .caption,main.addon-on 
   .switches{gap:4px}
   .switch{padding:2px;gap:2px}
   .switch button,.switch.eng button{padding:4px 7px;font-size:10.5px;gap:4px}
-  .switch.eng select{padding:3px 5px;max-width:120px;font-size:16px}
+  .switch.eng select{padding:3px 5px;max-width:165px;font-size:16px}
   .mdd-btn{padding:4px 7px;font-size:10.5px;gap:5px}
   .eng-add{padding:0 8px;font-size:13px}
 }
